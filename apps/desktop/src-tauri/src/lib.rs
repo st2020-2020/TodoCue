@@ -344,7 +344,7 @@ pub fn run() {
                 let handle = app.handle().clone();
                 let runtime = app.state::<Arc<Runtime>>().inner().clone();
                 tauri::async_runtime::spawn(async move {
-                    if let Err(error) = runtime.ensure_started(&handle, resources).await {
+                    if let Err(error) = runtime.ensure_started_at_launch(&handle, resources).await {
                         eprintln!("Runtime bootstrap failed: {error}");
                     }
                     #[cfg(windows)]

@@ -3,7 +3,6 @@ import { execFile } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { RUNTIME_VERSION, TodoCueError, ErrorCodes, type DoctorCheck } from "@todocue/shared";
 import { HelperNotifier, TaskEngine, defaultHelperCandidates, openDatabase } from "@todocue/engine";
@@ -36,13 +35,14 @@ import {
 const execFileP = promisify(execFile);
 type Ctx = { client: () => TodoCueClient; out: () => OutputOptions; home: () => string | undefined };
 
+// Both go through runtimeRoot(), which is right whether the CLI runs from the workspace's
+// per-package dist folders or from the Windows package's single bundle at packages/cli/dist.
 function cliEntryPath(): string {
-  // packages/cli/dist/commands/ops.js -> packages/cli/dist/index.js
-  return path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "index.js");
+  return path.join(runtimeRoot(), "packages", "cli", "dist", "index.js");
 }
 
 function repoRoot(): string {
-  return path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..");
+  return runtimeRoot();
 }
 
 function builtApp(name: string): string | null {

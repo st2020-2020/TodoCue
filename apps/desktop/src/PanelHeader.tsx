@@ -13,6 +13,7 @@ import { OfflineBanner } from "./states.js";
 import { motionTokens } from "./tokens.js";
 import type { NotifyInput } from "./toast.js";
 import { isTool, toolLabel } from "./Toolbox.js";
+import { isStarting } from "./boardFeed.js";
 import { WindowsHomeHeader } from "./WindowsHome.js";
 import type { PanelRoute as Route } from "./panelVisibility.js";
 
@@ -41,6 +42,7 @@ export function PanelHeader({
   editingPeriodic,
   editingTask,
   connection,
+  syncing,
   retrying,
   onRetry,
   onBack,
@@ -67,6 +69,7 @@ export function PanelHeader({
   /** The task form is editing an existing task (not making a new one). */
   editingTask: boolean;
   connection: ConnectionState;
+  syncing: boolean;
   retrying: boolean;
   onRetry: () => void;
   onBack: () => void;
@@ -130,7 +133,8 @@ export function PanelHeader({
         <HeaderSwap key="list" reduced={reduced}>
           {platform === "windows" ? (
             <WindowsHomeHeader view={view} label={t} onView={onView} language={language}
-              onCompleted={() => onNavigate("completed")} context={board?.context} count={count} completed={completed} />
+              onCompleted={() => onNavigate("completed")} context={board?.context} count={count} completed={completed}
+              online={connection.online || isStarting(connection)} syncing={syncing} />
           ) : (
             <>
               {/* The labels are the switch; the lit orange dot under the current one slides to the new
@@ -196,8 +200,10 @@ export function PanelHeader({
         )
       )}
       </AnimatePresence>
-      {!connection.online && (
+      {/* A slow start is not a failure: the banner waits for one. */}
+      {!connection.online && (!isStarting(connection) || retrying) && (
         <OfflineBanner
+          hasData={!!board}
           language={language}
           message={connection.message}
           retrying={retrying}

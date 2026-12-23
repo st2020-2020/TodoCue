@@ -58,6 +58,7 @@ import { LOCAL_TARGETS, usePanelTargets, type PanelTarget } from "./PanelTargets
 import { usePanelShortcuts } from "./PanelShortcuts.js";
 import { DragCard, usePanelDrag } from "./PanelDrag.js";
 import { DeleteConfirmation, PastDeadlineConfirmation } from "./PanelDialogs.js";
+import { isStarting } from "./boardFeed.js";
 import { PanelHeader, PanelHeaderMenu } from "./PanelHeader.js";
 import { PanelQuickAdd, useQuickAdd } from "./PanelQuickAdd.js";
 import { PanelNext, PanelTaskList, type RowActions } from "./PanelTaskList.js";
@@ -74,13 +75,14 @@ const PeriodicForm = lazy(() => import("./pages.js").then(module => ({ default: 
 export function Panel() {
   const {
     board: liveBoard,
+    stale,
     rules,
     connection,
     error: runtimeError,
     revision: eventRevision,
     refresh,
     reconnect,
-  } = useRuntime((event) => healthEvent.current(event));
+  } = useRuntime((event) => healthEvent.current(event), { snapshot: true });
   // useRuntime starts before the toast slot exists; reminder events reach the health hook through this ref.
   const healthEvent = useRef<(event: RuntimeEvent) => void>(() => undefined);
   const [settings, setSettings] = useState<DesktopSettings>(defaults);
@@ -502,13 +504,15 @@ export function Panel() {
   const smartQuick = windowsHome && !!quick.trim() && isSmartCapture(quick);
   const showNext = view === "today" && next && (platform !== "windows" || !board?.today.items.some(item => item.task.id === next.id));
   useEffect(() => {
+    // What changed since the saved board did not happen in front of anyone.
+    if (stale) return;
     const remaining = board?.today.items.length ?? null;
     const before = remainingToday.current;
     remainingToday.current = remaining;
     // Only a change seen live (not a board that opens already empty), and only with something done.
     if (before !== null && before > 0 && remaining === 0 && (board?.today.completed.length ?? 0) > 0) setDayClear(true);
-  }, [board]);
-  const triageOffer = route === "list" && view === "today" && !triage && triageDue(board);
+  }, [board, stale]);
+  const triageOffer = !stale && route === "list" && view === "today" && !triage && triageDue(board);
   const finishTriage = (kind: "morning" | "overdue", handled: number) => {
     const today = boardRef.current?.context.today;
     if (today && kind === "morning") markTriaged(today);
@@ -799,6 +803,7 @@ export function Panel() {
         editingPeriodic={!!periodicDraft.original}
         editingTask={!!selected}
         connection={connection}
+        syncing={stale && (connection.online || isStarting(connection))}
         retrying={retrying}
         onRetry={() => {
           setRetrying(true);
@@ -883,7 +888,7 @@ export function Panel() {
                         {t("savingMove")}
                       </div>
                     )}
-                    {board && welcomeDue(board) && (
+                    {board && !stale && welcomeDue(board) && (
                       <Welcome
                         board={board}
                         language={settings.language}

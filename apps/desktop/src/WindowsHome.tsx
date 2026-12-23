@@ -1,4 +1,5 @@
 import type { Priority } from "@todocue/shared";
+import { useEffect, useState } from "react";
 import { motion } from "motion/react";
 import { RollingNumber } from "./RollingNumber.js";
 import { useReducedMotion } from "./useReducedMotion.js";
@@ -18,11 +19,14 @@ interface HomeProps {
   context?: { now: string; timezone: string };
   count: number;
   completed: number;
+  online?: boolean;
+  /** Showing the saved list while the background service starts. */
+  syncing?: boolean;
 }
 
 const viewIcons = { today: "sun", upcoming: "calendar", all: "list" } as const;
 
-export function WindowsHomeHeader({ view, onView, onCompleted, label, language, context, count, completed }: HomeProps) {
+export function WindowsHomeHeader({ view, onView, onCompleted, label, language, context, count, completed, online = true, syncing = false }: HomeProps) {
   const english = language === "en";
   const reduced = useReducedMotion();
   const today = view === "today";
@@ -51,7 +55,8 @@ export function WindowsHomeHeader({ view, onView, onCompleted, label, language, 
                 <Icon name="chevron" size={12} />
               </button> : <span>{description}</span>}
             </>
-          ) : (english ? "Waiting for tasks…" : "正在连接任务库…")}</p>
+          ) : <Waiting english={english} online={online} />}
+            {context && syncing && <small className="win-syncing">{english ? "Updating…" : "正在更新…"}</small>}</p>
         </div>
         {context && <DinggaoGauge count={count} completed={completed} total={today ? total : 0} english={english} />}
       </div>
@@ -67,6 +72,18 @@ export function WindowsHomeHeader({ view, onView, onCompleted, label, language, 
       </nav>
     </>
   );
+}
+
+/** Before the first list ever: says so when it is slow, and when it is not going to happen by itself. */
+function Waiting({ english, online }: { english: boolean; online: boolean }) {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setSlow(true), 5000);
+    return () => clearTimeout(timer);
+  }, []);
+  if (!online) return english ? "Tasks not loaded yet" : "还没有读到任务";
+  if (slow) return english ? "Starting the background service, this is taking longer than usual…" : "正在启动后台服务，比平时久一些…";
+  return english ? "Waiting for tasks…" : "正在连接任务库…";
 }
 
 export interface QuickOptions {

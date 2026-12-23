@@ -10,6 +10,12 @@ import { readJsonFile, writeSecretJson } from "./config.js";
 import type { RunningRuntime } from "./runtime.js";
 
 const IDLE_MS = 60_000;
+/**
+ * While the desktop app is attached, stay up this long after the last request. Waking costs a
+ * full Node cold start (seconds on a slow PC), and someone who glanced at the panel a few minutes
+ * ago is likely to again; once the app has been left alone this long, the memory is released.
+ */
+const DESKTOP_IDLE_MS = 10 * 60_000;
 const STARTUP_MARGIN_MS = 30_000;
 
 function plannerDeadline(home: string): number {
@@ -78,7 +84,8 @@ export class WindowsRuntimeHost {
   }
 
   wakeAt(runtime: RunningRuntime, connections: number, now = Date.now()): number | null {
-    if (now - this.lastActivity < IDLE_MS || this.operations || connections !== this.streams || this.sockets !== this.streams) return null;
+    const idle = this.streams ? DESKTOP_IDLE_MS : IDLE_MS;
+    if (now - this.lastActivity < idle || this.operations || connections !== this.streams || this.sockets !== this.streams) return null;
     const { scheduler, engine, paths } = runtime;
     const deadline = scheduler.nextTickAt;
     if (scheduler.isTicking || deadline === null) return null;

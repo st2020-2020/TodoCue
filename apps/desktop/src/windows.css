@@ -454,4 +454,13 @@ body[data-platform="windows"][data-surface="panel"] {
 body[data-platform="windows"][data-surface="panel"] {
   /* The completed count sits in a flex button, where the spaces around it would collapse. */
   & .win-date-copy button .rolling-number { margin-inline: .28em; }
+  /* The one message that must be readable: the shared style's pale orange text is made for a dark header. */
+  & .offline-banner { color: var(--dg-text); background: color-mix(in srgb, var(--dg-brand) 12%, var(--dg-paper)); }
+  & .offline-banner-text strong { color: var(--dg-text); }
+  & .offline-banner-text span { color: var(--dg-muted); }
+  & .offline-retry { color: var(--dg-paper); background: var(--dg-accent); }
+  /* Appears only when the update takes long enough to wonder about. */
+  & .win-syncing { margin-left: 8px; opacity: 0; font-size: var(--fs-xs); animation: win-syncing-in var(--dur-settle) var(--ease-out) 1.2s forwards; }
 }
+
+@keyframes win-syncing-in { to { opacity: .8; } }

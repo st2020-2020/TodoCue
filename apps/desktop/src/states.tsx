@@ -10,11 +10,13 @@ export function OfflineBanner({
   language,
   message,
   retrying,
+  hasData = true,
   onRetry,
 }: {
   language: string;
   message?: string;
   retrying: boolean;
+  hasData?: boolean;
   onRetry: () => void;
 }) {
   const en = language === "en";
@@ -24,7 +26,8 @@ export function OfflineBanner({
     <div className="offline-banner" role="status" title={message}>
       <div className="offline-banner-text">
         <strong>{problem?.reason ?? (en ? "Can’t reach the TodoCue service" : "无法连接 TodoCue 后台服务")}</strong>
-        <span>{problem?.advice ?? (en ? "Showing the last data. Changes are paused." : "显示上次数据，已暂停写入")}</span>
+        <span>{problem?.advice ?? (!hasData ? (en ? "Still trying. You can also retry now." : "正在自动重试，也可以点右侧重试") :
+          en ? "Showing the last data. Changes are paused." : "显示上次数据，已暂停写入")}</span>
       </div>
       <button type="button" className="offline-retry" disabled={retrying} onClick={onRetry}>
         {en ? "Retry" : "重试"}

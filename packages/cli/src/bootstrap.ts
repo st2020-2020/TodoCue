@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { appBundle, ensureHome, isRuntimeAlive, packagedHelper, runtimePaths, type RuntimePaths } from "@todocue/server";
 import { installLaunchAgent, launchAgentStatus, renderPlist, startLaunchAgent } from "./launchagent.js";
-import { windowsInstall, windowsSpec, windowsStatus, windowsStart, ensureWindowsCliPath } from "./windows-service.js";
+import { windowsInstall, windowsSpec, windowsStatus, windowsStart, windowsRestart, ensureWindowsCliPath } from "./windows-service.js";
 import { runtimeRoot } from "@todocue/server";
 import { registerWindowsHome } from "./windows-integration.js";
 
@@ -85,8 +85,16 @@ export async function bootstrapRuntime(home: string): Promise<{ running: boolean
     const status = await windowsStatus(paths);
     if (previous !== JSON.stringify(spec, null, 2) || !status.installed) await windowsInstall(paths, spec);
     else if (!status.loaded) await windowsStart(paths);
-    const deadline = Date.now() + 15000;
-    while (Date.now() < deadline) { if (await isRuntimeAlive(paths)) return { running: true, cli, app }; await new Promise(resolve => setTimeout(resolve, 250)); }
+    const answers = async (ms: number) => {
+      const deadline = Date.now() + ms;
+      while (Date.now() < deadline) { if (await isRuntimeAlive(paths)) return true; await new Promise(resolve => setTimeout(resolve, 250)); }
+      return false;
+    };
+    // Starting a task that already runs does nothing, so a host that is up but no longer answers
+    // would stay that way: give a slow PC time first, then restart it once.
+    if (await answers(20_000)) return { running: true, cli, app };
+    await windowsRestart(paths);
+    if (await answers(30_000)) return { running: true, cli, app };
     throw new Error(`Windows runtime did not start; see ${paths.logs}`);
   }
   const app = appBundle();

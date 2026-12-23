@@ -199,10 +199,15 @@ pub(crate) fn create_panel(app: &tauri::AppHandle) -> Result<(), String> {
     platform::panel_spaces(&panel)
 }
 
+/// How long a hidden panel keeps its WebView. Rebuilding it takes a second or more on a slow PC, so
+/// opening the panel again shortly after must not pay for it; after that its memory is freed.
+#[cfg(windows)]
+const PANEL_RELEASE: Duration = Duration::from_secs(120);
+
 #[cfg(windows)]
 pub(crate) fn release_hidden_panel(app: tauri::AppHandle, generation: u64) {
     tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(Duration::from_secs(20)).await;
+        tokio::time::sleep(PANEL_RELEASE).await;
         let fade = app.state::<Desktop>().panel_fade.clone();
         let handle = app.clone();
         let _ = app.run_on_main_thread(fade.guarded(generation, move || {
@@ -255,6 +260,7 @@ pub(crate) fn panel_present(
     if desktop.resident.creating.load(Ordering::SeqCst) || app.get_webview_window("panel").is_none()
     {
         if !desktop.resident.creating.swap(true, Ordering::SeqCst) {
+            app.state::<Arc<Runtime>>().warm_up();
             tauri::async_runtime::spawn_blocking(move || {
                 let desktop = app.state::<Desktop>();
                 let result = create_panel(&app);

@@ -26,6 +26,9 @@ describe("Windows runtime sleep handoff", () => {
     host = new WindowsRuntimeHost(47831);
   });
 
+  /** The desktop stream's ten-minute grace is measured from the last request. */
+  const idleSince = (at: number) => { (host as unknown as { lastActivity: number }).lastActivity = at; };
+
   afterEach(async () => {
     vi.unstubAllEnvs();
     vi.restoreAllMocks();
@@ -54,6 +57,8 @@ describe("Windows runtime sleep handoff", () => {
     try {
       expect(response.statusCode).toBe(200);
       vi.mocked(Date.now).mockReturnValue(now);
+      expect(host.prepareSleep(runtime, 1)).toBeNull();
+      idleSince(now - 601_000);
       expect(host.prepareSleep(runtime, 1)).not.toBeNull();
       await runtime.stop();
       expect(JSON.parse(fs.readFileSync(paths.connection, "utf8"))).toMatchObject({ pid: process.ppid, windowsSleeping: true, baseUrl, token });
@@ -113,6 +118,9 @@ describe("Windows runtime sleep handoff", () => {
         signal: controller.signal,
       });
       expect(response.status).toBe(200);
+      // An attached desktop keeps the runtime warm for ten idle minutes, then releases it.
+      expect(host.wakeAt(runtime, 1, now)).toBeNull();
+      idleSince(now - 601_000);
       expect(host.wakeAt(runtime, 1, now)).toBe(desktop ? now + 570_000 : null);
     } finally {
       controller.abort();

@@ -22,6 +22,10 @@ const BOARD_REUSE: Duration = Duration::from_secs(1);
 /// time, up to `RETRY_MAX`: a crashed or never-started service used to need the Retry button.
 const RETRY_FIRST: Duration = Duration::from_secs(20);
 const RETRY_MAX: Duration = Duration::from_secs(300);
+/// How long the event stream may take to answer. Waking a sleeping runtime includes a Node start.
+const STREAM_ANSWER: Duration = Duration::from_secs(20);
+/// The last board this app received, so a new panel opens on tasks instead of "connecting".
+const LAST_BOARD: &str = "desktop-board.json";
 /// A recorded start failure older than this no longer explains the current state.
 const STARTUP_ERROR_FRESH: Duration = Duration::from_secs(15 * 60);
 
@@ -59,22 +63,71 @@ pub struct Connection {
 }
 
 #[cfg(windows)]
-fn sleeping_host(connection: &Connection) -> bool {
+fn process_running(pid: u32) -> bool {
     use windows::Win32::{
         Foundation::{CloseHandle, WAIT_TIMEOUT},
         System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE},
     };
-    if !connection.windows_sleeping {
-        return false;
-    }
     unsafe {
-        let Ok(process) = OpenProcess(PROCESS_SYNCHRONIZE, false, connection.pid) else {
+        let Ok(process) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) else {
             return false;
         };
         let running = WaitForSingleObject(process, 0) == WAIT_TIMEOUT;
         let _ = CloseHandle(process);
         running
     }
+}
+
+#[cfg(windows)]
+fn sleeping_host(connection: &Connection) -> bool {
+    connection.windows_sleeping && process_running(connection.pid)
+}
+
+/// Written to the data directory after a successful Windows setup: which install set it up, at which version.
+#[cfg_attr(not(windows), allow(dead_code))]
+const SETUP_STAMP: &str = "desktop-setup.json";
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn setup_stamp(resources: &std::path::Path) -> String {
+    json!({
+        "resources": dunce::simplified(resources).to_string_lossy(),
+        "version": env!("CARGO_PKG_VERSION"),
+    })
+    .to_string()
+}
+
+/// Whether launch can skip setup. Setup starts Node, PowerShell and schtasks, which takes seconds
+/// on a slow PC and competes with the panel's first load; it only needs to run again when this
+/// install (or its version) has not set the data directory up yet, or its background host is not
+/// running. Anything this misses is caught by the automatic retry while offline (`RETRY_FIRST`).
+#[cfg_attr(not(windows), allow(dead_code))]
+fn launch_set_up(
+    resources: &std::path::Path,
+    home: &std::path::Path,
+    running: impl Fn(u32) -> bool,
+) -> bool {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Hosted {
+        pid: u32,
+        windows_host_pid: Option<u32>,
+        #[serde(default)]
+        windows_sleeping: bool,
+    }
+    if std::fs::read_to_string(home.join(SETUP_STAMP)).ok() != Some(setup_stamp(resources))
+        || !home.join("windows-runtime.json").is_file()
+    {
+        return false;
+    }
+    std::fs::read(home.join("connection.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Hosted>(&bytes).ok())
+        .and_then(|hosted| {
+            hosted
+                .windows_host_pid
+                .or(hosted.windows_sleeping.then_some(hosted.pid))
+        })
+        .is_some_and(running)
 }
 
 #[derive(Clone, Default, Serialize)]
@@ -93,6 +146,9 @@ pub struct Runtime {
     bootstrap_error: RwLock<Option<String>>,
     bootstrap: Mutex<()>,
     board: BoardCache,
+    last_board: Mutex<Option<Value>>,
+    /// A request to a sleeping runtime failed: it is not merely asleep, so stop calling it online.
+    wake_failed: AtomicBool,
     /// Where the packaged runtime is, once `ensure_started` has run, for automatic retries.
     resources: Mutex<Option<PathBuf>>,
 }
@@ -192,6 +248,8 @@ impl Runtime {
             bootstrap_error: RwLock::new(None),
             bootstrap: Mutex::new(()),
             board: BoardCache::new(BOARD_REUSE),
+            last_board: Mutex::new(None),
+            wake_failed: AtomicBool::new(false),
             resources: Mutex::new(None),
         }
     }
@@ -217,6 +275,19 @@ impl Runtime {
         *offline_since = Some(tokio::time::Instant::now());
         *wait = (*wait * 2).min(RETRY_MAX);
     }
+    /// App launch: set up only when needed (see `launch_set_up`); retries always set up.
+    pub async fn ensure_started_at_launch(
+        &self,
+        app: &AppHandle,
+        resources: PathBuf,
+    ) -> Result<(), String> {
+        #[cfg(windows)]
+        if launch_set_up(&resources, &self.home, process_running) {
+            *self.resources.lock().await = Some(resources);
+            return Ok(());
+        }
+        self.ensure_started(app, resources).await
+    }
     /// Startup and an explicit retry use the same serialized, idempotent installer.
     /// Run outside the UI thread; Windows task registration can take several seconds.
     pub async fn ensure_started(&self, app: &AppHandle, resources: PathBuf) -> Result<(), String> {
@@ -227,13 +298,19 @@ impl Runtime {
             return Ok(());
         }
         let home = self.home.clone();
+        #[cfg(windows)]
+        let stamp = setup_stamp(&resources);
         let result =
             tauri::async_runtime::spawn_blocking(move || bootstrap_runtime(&resources, &home))
                 .await
                 .map_err(|error| error.to_string())
                 .and_then(|result| result);
         match &result {
-            Ok(()) => *self.bootstrap_error.write().await = None,
+            Ok(()) => {
+                *self.bootstrap_error.write().await = None;
+                #[cfg(windows)]
+                let _ = std::fs::write(self.home.join(SETUP_STAMP), stamp);
+            }
             Err(message) => self.bootstrap_failed(app, message.clone()).await,
         }
         result
@@ -263,7 +340,19 @@ impl Runtime {
         validate_path(&input.path)?;
         if input.method == "GET" && input.path == "/board" {
             // Panel, notch and tray reload together after each change: let them share one fetch.
-            return self.board.get_or_fetch(|| self.send(input)).await;
+            let result = self.board.get_or_fetch(|| self.send(input)).await;
+            return match result {
+                Ok(value) => {
+                    if value["status"] == 200 {
+                        self.remember_board(&value["body"]).await;
+                    }
+                    Ok(value)
+                }
+                // The recorded start failure says more than "error sending request".
+                Err(error) => {
+                    Err(startup_error(&self.home, std::time::SystemTime::now()).unwrap_or(error))
+                }
+            };
         }
         let write = input.method != "GET";
         let result = self.send(input).await;
@@ -272,6 +361,50 @@ impl Runtime {
             self.board.invalidate();
         }
         result
+    }
+    /// Keep the newest board in memory and, when its tasks or day changed, in the data directory.
+    async fn remember_board(&self, board: &Value) {
+        let mut last = self.last_board.lock().await;
+        let mark = |board: &Value| {
+            (
+                board["ordering"]["revision"].clone(),
+                board["context"]["today"].clone(),
+            )
+        };
+        let changed = last.as_ref().map(mark) != Some(mark(board));
+        *last = Some(board.clone());
+        if changed {
+            let saved = json!({ "version": env!("CARGO_PKG_VERSION"), "board": board }).to_string();
+            let path = self.home.join(LAST_BOARD);
+            let temporary = self.home.join(format!("{LAST_BOARD}.tmp"));
+            if tokio::fs::write(&temporary, saved).await.is_ok() {
+                let _ = tokio::fs::rename(&temporary, &path).await;
+            }
+        }
+    }
+    /// The last board seen, by this process or (same version only) by the previous one.
+    pub async fn last_board(&self) -> Option<Value> {
+        if let Some(board) = self.last_board.lock().await.clone() {
+            return Some(board);
+        }
+        let bytes = tokio::fs::read(self.home.join(LAST_BOARD)).await.ok()?;
+        let mut saved: Value = serde_json::from_slice(&bytes).ok()?;
+        (saved["version"] == env!("CARGO_PKG_VERSION")).then(|| saved["board"].take())
+    }
+    /// Start waking the runtime while the panel's WebView is still being created.
+    #[cfg(windows)]
+    pub fn warm_up(self: &Arc<Self>) {
+        let runtime = Arc::clone(self);
+        tauri::async_runtime::spawn(async move {
+            let _ = runtime
+                .request(Request {
+                    method: "GET".into(),
+                    path: "/board".into(),
+                    body: None,
+                    idempotency_key: None,
+                })
+                .await;
+        });
     }
     #[cfg(windows)]
     pub async fn consume_toast(&self, ticket: String) -> Result<(), &'static str> {
@@ -316,7 +449,13 @@ impl Runtime {
         if let Some(key) = input.idempotency_key {
             request = request.header("Idempotency-Key", key);
         }
-        let response = request.send().await.map_err(|e| e.to_string())?;
+        let response = request.send().await;
+        if response.is_ok() {
+            self.wake_failed.store(false, Ordering::SeqCst);
+        } else if connection.windows_sleeping {
+            self.wake_failed.store(true, Ordering::SeqCst);
+        }
+        let response = response.map_err(|e| e.to_string())?;
         let status = response.status().as_u16();
         let body: Value = response.json().await.map_err(|e| e.to_string())?;
         Ok(json!({ "status": status, "body": body }))
@@ -373,8 +512,21 @@ impl Runtime {
             };
             #[cfg(windows)]
             if sleeping_host(&connection) && self.status.read().await.online {
-                tokio::time::sleep(Duration::from_secs(2)).await;
-                continue;
+                if !self.wake_failed.load(Ordering::SeqCst) {
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                    continue;
+                }
+                let message = self
+                    .offline_reason("Runtime did not wake up".into())
+                    .await;
+                self.publish(
+                    &app,
+                    Status {
+                        message: Some(message),
+                        ..Status::default()
+                    },
+                )
+                .await;
             }
             if identity.as_ref() != Some(&connection) {
                 last_seq = 0;
@@ -392,9 +544,10 @@ impl Runtime {
                 .header("Last-Event-ID", last_seq);
             #[cfg(windows)]
             let request = request.header("X-TodoCue-Desktop", "1");
-            let response = request.send().await;
-            if let Ok(response) = response {
+            let response = tokio::time::timeout(STREAM_ANSWER, request.send()).await;
+            if let Ok(Ok(response)) = response {
                 if response.status().is_success() {
+                    self.wake_failed.store(false, Ordering::SeqCst);
                     #[cfg(windows)]
                     if self
                         .connection()
@@ -451,11 +604,10 @@ impl Runtime {
                 }
             }
             #[cfg(windows)]
-            if self
-                .connection()
-                .await
-                .is_ok_and(|current| sleeping_host(&current) || current != connection)
-            {
+            if self.connection().await.is_ok_and(|current| {
+                current != connection
+                    || (sleeping_host(&current) && !self.wake_failed.load(Ordering::SeqCst))
+            }) {
                 continue;
             }
             let message = self.offline_reason("Runtime disconnected".into()).await;
@@ -666,6 +818,83 @@ mod tests {
         );
         assert_eq!(startup_error(&home, now + Duration::from_secs(16 * 60)), None);
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[tokio::test]
+    async fn the_last_board_survives_a_restart_of_the_app_but_not_an_upgrade() {
+        let home = std::env::temp_dir().join(format!("todocue-board-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        let runtime = Runtime::new(home.clone());
+        assert_eq!(runtime.last_board().await, None);
+        let board = json!({ "ordering": { "revision": 4 }, "context": { "today": "2026-12-23" } });
+        runtime.remember_board(&board).await;
+        assert_eq!(Runtime::new(home.clone()).last_board().await, Some(board.clone()));
+        std::fs::write(
+            home.join(LAST_BOARD),
+            json!({ "version": "0.0.1", "board": board }).to_string(),
+        )
+        .unwrap();
+        assert_eq!(Runtime::new(home.clone()).last_board().await, None);
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_failed_request_to_a_sleeping_runtime_is_recorded_with_its_cause() {
+        let home = std::env::temp_dir().join(format!("todocue-wake-{}", std::process::id()));
+        std::fs::create_dir_all(home.join("logs")).unwrap();
+        // A port that was free a moment ago: nothing answers.
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        std::fs::write(
+            home.join("connection.json"),
+            json!({ "baseUrl": format!("http://127.0.0.1:{port}"), "token": "t".repeat(32), "pid": 1,
+                "startedAt": "now", "windowsSleeping": true })
+            .to_string(),
+        )
+        .unwrap();
+        std::fs::write(
+            home.join("logs/startup-error.json"),
+            r#"{"code":"SQLITE_BUSY","message":"database is locked"}"#,
+        )
+        .unwrap();
+        let runtime = Runtime::new(home.clone());
+        let error = runtime
+            .request(Request {
+                method: "GET".into(),
+                path: "/board".into(),
+                body: None,
+                idempotency_key: None,
+            })
+            .await
+            .unwrap_err();
+        assert!(error.contains("SQLITE_BUSY"), "{error}");
+        assert!(runtime.wake_failed.load(Ordering::SeqCst));
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn launch_skips_setup_only_for_this_install_with_its_host_running() {
+        let root = std::env::temp_dir().join(format!("todocue-launch-{}", std::process::id()));
+        let (resources, home) = (root.join("app"), root.join("home"));
+        std::fs::create_dir_all(&home).unwrap();
+        let alive = |pid: u32| pid == 7;
+        let connection = |body: &str| std::fs::write(home.join("connection.json"), body).unwrap();
+        connection(r#"{"pid":3,"windowsHostPid":7}"#);
+        std::fs::write(home.join("windows-runtime.json"), "{}").unwrap();
+        assert!(!launch_set_up(&resources, &home, alive), "never set up");
+        std::fs::write(home.join(SETUP_STAMP), setup_stamp(&root.join("other"))).unwrap();
+        assert!(!launch_set_up(&resources, &home, alive), "another install");
+        std::fs::write(home.join(SETUP_STAMP), setup_stamp(&resources)).unwrap();
+        assert!(launch_set_up(&resources, &home, alive), "awake host");
+        connection(r#"{"pid":7,"windowsSleeping":true}"#);
+        assert!(launch_set_up(&resources, &home, alive), "sleeping host");
+        connection(r#"{"pid":7}"#);
+        assert!(!launch_set_up(&resources, &home, alive), "no host");
+        connection(r#"{"pid":3,"windowsHostPid":8}"#);
+        assert!(!launch_set_up(&resources, &home, alive), "host gone");
+        std::fs::remove_file(home.join("windows-runtime.json")).unwrap();
+        connection(r#"{"pid":3,"windowsHostPid":7}"#);
+        assert!(!launch_set_up(&resources, &home, alive), "service removed");
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

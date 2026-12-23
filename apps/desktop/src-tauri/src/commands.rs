@@ -17,6 +17,13 @@ pub(crate) async fn runtime_subscribe(
 ) -> Result<Status, String> {
     Ok(runtime.inner().subscribe(app).await)
 }
+/// The last board seen, for the first paint of a new panel; `None` before the first one.
+#[tauri::command]
+pub(crate) async fn runtime_last_board(
+    runtime: State<'_, Arc<Runtime>>,
+) -> Result<Option<Value>, String> {
+    Ok(runtime.last_board().await)
+}
 #[tauri::command]
 pub(crate) async fn runtime_reconnect(
     app: tauri::AppHandle,
@@ -120,6 +127,7 @@ pub(crate) fn invoke_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> boo
         super::updates::open_release_page,
         super::outlook::save_outlook_calendar,
         super::commands::runtime_subscribe,
+        super::commands::runtime_last_board,
         super::commands::runtime_reconnect,
         super::commands::apple_sync_status,
         super::commands::apple_sync_command,

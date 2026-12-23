@@ -89,6 +89,11 @@ async function request(input: Request): Promise<TransportResponse> {
 }
 export const client = new TodoCueClient({ transport: { request } });
 
+/** The last board the host saw, for a first paint that does not wait for the runtime. */
+export async function lastBoard(): Promise<unknown> {
+  return native ? invoke("runtime_last_board") : null;
+}
+
 export async function reconnectRuntime() {
   if (native) await invoke("runtime_reconnect");
 }
