@@ -1,7 +1,7 @@
 export * from "./errors.js";
 export * from "./schemas.js";
 export * from "./recurrence.js";
-export const RUNTIME_VERSION = "0.10.3";
+export const RUNTIME_VERSION = "0.11.0";
 export const DEFAULT_PORT = 47831;
 export const API_PREFIX = "/v1";
 export * from "./attachments.js";
