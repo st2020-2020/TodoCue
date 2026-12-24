@@ -1,6 +1,7 @@
 import type { Task } from "@todocue/shared";
 import { client } from "./bridge.js";
 import { reschedule, rescheduleUndoPatch, shiftDate, type RescheduleMode, type RescheduleUndo } from "./dates.js";
+import { postponePatch } from "./postpone.js";
 import { readRescheduleMode, rememberRescheduleMode } from "./reschedulePreference.js";
 
 async function move(task: Task, date: string, mode: RescheduleMode = readRescheduleMode()) {
@@ -17,7 +18,7 @@ export const taskCommands = {
   snooze: (task: Task, time: number | string = 10) =>
     client.snoozeTask(task.id, { expectedVersion: task.version, ...(typeof time === "number" ? { minutes: time } : { until: time }) }),
   reschedule: move,
-  tomorrow: (task: Task, today: string, mode?: RescheduleMode) => move(task, shiftDate(today, 1), mode),
+  tomorrow: (task: Task, today: string) => client.updateTask(task.id, postponePatch(task, { date: shiftDate(today, 1) }, today)),
   undoReschedule: (action: RescheduleUndo) =>
     client.updateTask(action.taskId, rescheduleUndoPatch(action)),
   cancel: (task: Task) => client.cancelTask(task.id, { expectedVersion: task.version }),

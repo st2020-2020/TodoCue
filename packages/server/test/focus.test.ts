@@ -46,13 +46,13 @@ it("authenticates the desktop snapshot and redacts focus titles under the remind
   const { active } = (await post("start", { taskId: task.id, minutes: 15, autoPause: true })).json();
   clock.advance(10_000);
   expect(await state()).toEqual({ privacy: false, quiet: true, unhandled: [],
-    focus: { title: task.title, paused: false, autoPause: true, remainingSeconds: 890 } });
+    focus: { id: active.id, version: active.version, title: task.title, paused: false, autoPause: true, durationSeconds: 900, remainingSeconds: 890 } });
   await post("pause", { id: active.id, expectedVersion: active.version });
   expect((await state()).quiet).toBe(false);
   const response = await app.inject({ method: "PATCH", url: "/v1/reminder-policy", headers, payload: { privacy: true, minutes: 30 } });
   expect(response.statusCode).toBe(200);
   expect(await state()).toEqual({ privacy: true, quiet: true, unhandled: [],
-    focus: { title: "", paused: true, autoPause: true, remainingSeconds: 890 } });
+    focus: { id: active.id, version: active.version + 1, title: "", paused: true, autoPause: true, durationSeconds: 900, remainingSeconds: 890 } });
   clock.advance(30 * 60_000);
   expect((await state()).quiet).toBe(false);
 });

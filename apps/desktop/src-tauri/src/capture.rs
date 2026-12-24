@@ -12,7 +12,10 @@ fn window(app: &tauri::AppHandle) -> Result<WebviewWindow, String> {
     if let Some(window) = app.get_webview_window(LABEL) {
         return Ok(window);
     }
-    let window = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("index.html?surface=capture".into()))
+    let builder = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("index.html?surface=capture".into()));
+    #[cfg(windows)]
+    let builder = builder.additional_browser_args(crate::platform::BROWSER_ARGS);
+    let window = builder
         .title("TodoCue")
         .inner_size(WIDTH, HEIGHT)
         .resizable(false)

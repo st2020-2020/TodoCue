@@ -14,6 +14,8 @@ import {
   SnoozeInput,
   TodoCueError,
   UpdateTaskInput,
+  nextOccurrence,
+  occursOn,
   priorityRank,
   type ContextInfo,
   type DesktopReminderRef,
@@ -85,9 +87,11 @@ interface PendingEvent {
 
 const SNOOZE_DEFAULT_MINUTES = 10;
 /** Per-task tables that move to and from the trash with their task (each has a `trash_` twin). */
-export const TASK_METADATA = ["task_checklists", "task_stats", "task_origins"] as const;
+export const TASK_METADATA = ["task_checklists", "task_stats", "task_origins", "task_deferrals"] as const;
 /** Activity older than this is dropped by `maintain()`. */
 export const ACTIVITY_RETENTION_MS = 30 * 24 * 3_600_000;
+/** Focused time by day is kept for a little over a year. */
+const FOCUS_LOG_DAYS = 400;
 /** How long a deleted task stays in the Trash before `maintain()` purges it. */
 export const TRASH_RETENTION_MS = 7 * 24 * 3_600_000;
 
@@ -255,8 +259,17 @@ export class TaskEngine {
     const task: Task = { ...taskFromRow(row), attachments: this.attachments.list(row.id) };
     const origin = this.statement("SELECT origin FROM task_origins WHERE task_id = ?").pluck().get(row.id) as string | undefined;
     if (origin) task.origin = origin;
+    this.readDeferrals(task);
     return task;
   };
+
+  /** The count is kept by triggers (see `installPlannerDeferrals`), so a write has to look it up again. */
+  private readDeferrals(task: Task): void {
+    const count = this.statement("SELECT planner_deferrals FROM task_stats WHERE task_id = ? AND planner_deferrals > 0")
+      .pluck().get(task.id) as number | undefined;
+    if (count) task.deferrals = count;
+    else delete task.deferrals;
+  }
 
   private hydrateRows(rows: TaskRow[]): Task[] {
     if (!rows.length) return [];
@@ -264,10 +277,15 @@ export class TaskEngine {
     const attachments = this.attachments.listMany(ids);
     const origins = new Map((this.statement("SELECT task_id, origin FROM task_origins WHERE task_id IN (SELECT value FROM json_each(?))")
       .all(JSON.stringify(ids)) as { task_id: string; origin: string }[]).map(row => [row.task_id, row.origin]));
+    const deferrals = new Map((this.statement(`SELECT task_id, planner_deferrals AS count FROM task_stats
+      WHERE planner_deferrals > 0 AND task_id IN (SELECT value FROM json_each(?))`)
+      .all(JSON.stringify(ids)) as { task_id: string; count: number }[]).map(row => [row.task_id, row.count]));
     return rows.map(row => {
       const task: Task = { ...taskFromRow(row), attachments: attachments.get(row.id) ?? [] };
       const origin = origins.get(row.id);
       if (origin) task.origin = origin;
+      const count = deferrals.get(row.id);
+      if (count) task.deferrals = count;
       return task;
     });
   }
@@ -481,7 +499,7 @@ export class TaskEngine {
     });
     const first = created.tasks[0];
     if (!first) {
-      throw TodoCueError.validation("repeat rule produces no instances in the next 30 days", { rule });
+      throw TodoCueError.validation("repeat rule produces no instances before its end date", { rule });
     }
     return { task: first, series: created.series };
   }
@@ -506,6 +524,7 @@ export class TaskEngine {
       this.writeTask(draft);
       this.queueEvent({ type: "task.updated", id: draft.id });
       this.syncReminder(draft);
+      this.readDeferrals(draft);
       return draft;
     });
   }
@@ -1115,16 +1134,17 @@ export class TaskEngine {
     const r = seriesToRow(s);
     if (insert) {
       this.statement(
-          `INSERT INTO series (id, title, notes, project, priority, estimate_minutes, rule_kind, weekdays, scheduled_time, reminder_time,
-             timezone, start_date, end_date, status, stopped_at, generated_through, version, created_at, updated_at)
-           VALUES (@id, @title, @notes, @project, @priority, @estimate_minutes, @rule_kind, @weekdays, @scheduled_time, @reminder_time,
-             @timezone, @start_date, @end_date, @status, @stopped_at, @generated_through, @version, @created_at, @updated_at)`,
+          `INSERT INTO series (id, title, notes, project, priority, estimate_minutes, rule_kind, weekdays, rule_data, scheduled_time,
+             reminder_time, timezone, start_date, end_date, status, stopped_at, generated_through, version, created_at, updated_at)
+           VALUES (@id, @title, @notes, @project, @priority, @estimate_minutes, @rule_kind, @weekdays, @rule_data, @scheduled_time,
+             @reminder_time, @timezone, @start_date, @end_date, @status, @stopped_at, @generated_through, @version, @created_at, @updated_at)`,
         )
         .run(r);
     } else {
       this.statement(
           `UPDATE series SET title=@title, notes=@notes, project=@project, priority=@priority, estimate_minutes=@estimate_minutes,
-             rule_kind=@rule_kind, weekdays=@weekdays, scheduled_time=@scheduled_time, reminder_time=@reminder_time, timezone=@timezone,
+             rule_kind=@rule_kind, weekdays=@weekdays, rule_data=@rule_data, scheduled_time=@scheduled_time,
+             reminder_time=@reminder_time, timezone=@timezone,
              start_date=@start_date, end_date=@end_date, status=@status, stopped_at=@stopped_at, generated_through=@generated_through,
              version=@version, created_at=@created_at, updated_at=@updated_at WHERE id=@id`,
         )
@@ -1146,7 +1166,7 @@ export class TaskEngine {
       project: emptyToNull(input.project),
       priority: input.priority ?? "none",
       estimateMinutes: input.estimateMinutes ?? null,
-      rule: input.rule.kind === "weekly" ? { kind: "weekly", weekdays: [...new Set(input.rule.weekdays)].sort((a, b) => a - b) } : { kind: "daily" },
+      rule: input.rule.kind === "weekly" ? { kind: "weekly", weekdays: [...new Set(input.rule.weekdays)].sort((a, b) => a - b) } : input.rule,
       scheduledTime: input.scheduledTime ?? null,
       reminderTime: input.reminderTime ?? null,
       timezone: tz,
@@ -1206,11 +1226,6 @@ export class TaskEngine {
     return this.tx(() => needing.reduce((n, s) => n + this.generateInstances(s).length, 0));
   }
 
-  private matchesRule(series: Series, date: string): boolean {
-    if (series.rule.kind === "daily") return true;
-    return series.rule.weekdays.includes(weekdayOf(date));
-  }
-
   private generateInstances(series: Series): Task[] {
     const today = this.today();
     const nowIso = this.nowIso();
@@ -1218,16 +1233,21 @@ export class TaskEngine {
     if (compareDates(from, today) < 0) from = today;
     let to = addDays(today, this.horizonDays);
     if (series.endDate && compareDates(series.endDate, to) < 0) to = series.endDate;
-    const created: Task[] = [];
-    if (compareDates(from, to) > 0) {
-      if (!series.generatedThrough || compareDates(series.generatedThrough, to) < 0) {
-        this.statement("UPDATE series SET generated_through = ? WHERE id = ?").run(to, series.id);
-      }
-      return created;
-    }
-    const exists = this.statement("SELECT 1 FROM tasks WHERE series_id = ? AND occurrence_date = ?");
+    const days: string[] = [];
     for (let d = from; compareDates(d, to) <= 0; d = addDays(d, 1)) {
-      if (!this.matchesRule(series, d)) continue;
+      if (occursOn(series.rule, series.startDate, d)) days.push(d);
+    }
+    if (days.length === 0 && !this.statement("SELECT 1 FROM tasks WHERE series_id = ? AND occurrence_date >= ?").get(series.id, today)) {
+      // Rules that skip the whole window (yearly, a start months away) still show their next one.
+      const next = nextOccurrence(series.rule, series.startDate, compareDates(from, to) > 0 ? from : addDays(to, 1));
+      if (next && !(series.endDate && compareDates(next, series.endDate) > 0)) {
+        days.push(next);
+        to = next;
+      }
+    }
+    const created: Task[] = [];
+    const exists = this.statement("SELECT 1 FROM tasks WHERE series_id = ? AND occurrence_date = ?");
+    for (const d of days) {
       if (exists.get(series.id, d)) continue;
       const scheduledAt = series.scheduledTime ? localDateTimeToUtc(d, series.scheduledTime, series.timezone) : null;
       let reminderAt = series.reminderTime ? localDateTimeToUtc(d, series.reminderTime, series.timezone) : null;
@@ -1260,7 +1280,9 @@ export class TaskEngine {
       this.syncReminder(task);
       created.push(task);
     }
-    this.statement("UPDATE series SET generated_through = ? WHERE id = ?").run(to, series.id);
+    if (!series.generatedThrough || compareDates(series.generatedThrough, to) < 0) {
+      this.statement("UPDATE series SET generated_through = ? WHERE id = ?").run(to, series.id);
+    }
     return created;
   }
 
@@ -1497,6 +1519,7 @@ export class TaskEngine {
   /** Housekeeping for a long-running runtime: expired idempotency records and Trash. */
   maintain(): { idempotency: number; trash: number } {
     this.pruneActivity();
+    this.statement("DELETE FROM focus_days WHERE day < ?").run(addDays(this.today(), -FOCUS_LOG_DAYS));
     return { idempotency: this.pruneIdempotency(), trash: this.purgeExpiredTrash() };
   }
 

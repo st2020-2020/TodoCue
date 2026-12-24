@@ -26,6 +26,16 @@ describe("design tokens", () => {
     }
   });
 
+  it("leaves the position of task rows to Motion", () => {
+    // A CSS transition on `transform` replays every step of the layout animation late: rows jump, swing back, then glide.
+    for (const [sheet, css] of sheets) {
+      for (const [, selector, body] of css.matchAll(/([^{};]*)\{([^{}]*)\}/g)) {
+        if (!/\.task-row(?=\s*(?:,|$))/.test(selector!.trim())) continue;
+        for (const [prop, value] of declarations(body!)) if (prop === "transition") expect(value, `${sheet}: ${selector}`).not.toMatch(/transform|\ball\b/);
+      }
+    }
+  });
+
   it("eases colour, background and opacity without overshoot", () => {
     for (const [sheet, css] of sheets) {
       for (const [prop, value] of declarations(css)) {

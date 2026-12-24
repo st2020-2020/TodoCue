@@ -1,6 +1,6 @@
 import { DateTime } from "luxon";
-import { CreateTaskInput, type ContextInfo, type Priority } from "@todocue/shared";
-import { dayLabel } from "./dates.js";
+import { CreateTaskInput, nextOccurrence, type ContextInfo, type Priority, type RecurrenceRule } from "@todocue/shared";
+import { dayLabel, ruleLabel } from "./dates.js";
 
 export type CaptureClock = Pick<ContextInfo, "now" | "timezone">;
 export interface CaptureDraft {
@@ -9,7 +9,11 @@ export interface CaptureDraft {
   project: string;
   priority: Priority;
   estimate: string;
-  kind: "plan" | "due" | "daily" | "weekly";
+  kind: "plan" | "due" | RecurrenceRule["kind"];
+  /** Repeating every so many days: how many. */
+  every?: number;
+  /** Repeating on the last day of each month instead of on `date`'s. */
+  monthEnd?: boolean;
   date: string;
   time: string;
   remind: boolean;
@@ -21,6 +25,21 @@ const weekdays = ["monday", "tuesday", "wednesday", "thursday", "friday", "satur
 const priorities: Record<string, Priority> = {
   高: "high", 中: "medium", 低: "low", high: "high", medium: "medium", low: "low", urgent: "high",
 };
+
+const months = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+
+/** The rule a draft repeats by, taken from its date; null when it happens once. */
+export function captureRule({ kind, date, every = 2, monthEnd }: Pick<CaptureDraft, "kind" | "date" | "every" | "monthEnd">): RecurrenceRule | null {
+  const [, month, day] = date.split("-").map(Number);
+  switch (kind) {
+    case "plan": case "due": return null;
+    case "weekly": return { kind, weekdays: [new Date(`${date}T00:00:00Z`).getUTCDay() || 7] };
+    case "interval": return { kind, days: every };
+    case "monthly": return { kind, day: monthEnd ? 31 : day! };
+    case "yearly": return { kind, month: month!, day: day! };
+    default: return { kind };
+  }
+}
 
 function minutes(amount: string, unit: string): number {
   return (amount === "半" ? 0.5 : Number(amount)) * (/^(?:小时|钟头|h)/i.test(unit) ? 60 : 1);
@@ -41,6 +60,15 @@ function clockTime(hour: string, minute = "00", period = "") {
   if (/^(?:am|上午|凌晨|早上)$/i.test(period) && value === 12) value = 0;
   if (/^[ap]m$/i.test(period) && (Number(hour) > 12 || Number(hour) < 1)) return "invalid";
   return `${String(value).padStart(2, "0")}:${minute === "半" ? "30" : minute.padStart(2, "0")}`;
+}
+
+/** "每3天" 3, "隔天" and "every other day" 2, "每两周" 14. */
+function intervalDays([text, amount, unit]: RegExpExecArray): number {
+  if (/^隔/.test(text)) return amount ? 2 : 14;
+  const count = /^other$/i.test(amount!) ? 2 : hourNumber(amount!);
+  // "每隔一天" leaves one day out; with larger numbers people mean the same as "每三天".
+  const spaced = text.startsWith("每隔") && count === 1 ? 2 : count;
+  return /周|星期|week/i.test(unit!) ? spaced * 7 : spaced;
 }
 
 function recognize(text: string) {
@@ -70,6 +98,13 @@ function recognize(text: string) {
   const relative = take(/(\d+(?:\.\d+)?|半)\s*(分钟|小时|钟头)之?后/i)
     ?? take(/\bin\s+(\d+(?:\.\d+)?)\s*(hours?|hrs?|h|minutes?|mins?|m)\b/i)
     ?? take(/\b(\d+(?:\.\d+)?)\s*(hours?|hrs?|h|minutes?|mins?|m)\s+from now\b/i);
+  const monthly = take(/每(?:个)?月(?:的)?\s*(?:(\d{1,2})\s*[号日]|(最后一天|月底|底)|(初))/)
+    ?? take(/\b(?:every month|monthly)\s+on\s+the\s+(?:(\d{1,2})(?:st|nd|rd|th)?|(last day))\b/i);
+  const yearly = take(/每年(?:的)?\s*(\d{1,2})\s*月\s*(\d{1,2})\s*[号日]/)
+    ?? take(/\b(?:every year|yearly)\s+on\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?\b/i);
+  const workday = take(/每(?:个)?工作日|工作日(?:每天|都)|\bevery workday\b/i);
+  const interval = take(/每隔?\s*(\d{1,3}|[一两二三四五六七八九十]{1,3})\s*(天|日|周|个?星期)(?!后)/)
+    ?? take(/(隔天)|(隔周)/) ?? take(/\bevery\s+(\d{1,3}|other)\s+(days?|weeks?)\b/i);
   const weekly = take(/(每|下|本)?(?:周|星期)([一二三四五六日天])/)
     ?? take(/\b(?:(every|next|on)\s+)?(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/i);
   const daily = take(/每天|每日|\b(?:every day|daily)\b/i);
@@ -89,15 +124,18 @@ function recognize(text: string) {
   return {
     tokens: {
       project: spanOf(project), priority: spanOf(priority), estimate: spanOf(estimate), reminder: spanOf(reminder),
-      when: [relative, weekly, daily, day, endOfWork, english, chinese].map(spanOf).filter(Boolean).concat(dueWord ? [dueWord] : []),
+      when: [relative, monthly, yearly, workday, interval, weekly, daily, day, endOfWork, english, chinese].map(spanOf).filter(Boolean).concat(dueWord ? [dueWord] : []),
     },
-    recognized: !!(links.length || project || priority || estimate || relative || weekly || daily || day || time || reminder),
+    recognized: !!(links.length || project || priority || estimate || relative || monthly || yearly || workday || interval || weekly || daily || day || time || reminder),
     title: title || (links.length ? new URL(links[0]!).hostname : ""),
     notes: links.join("\n"), project: project?.[1] ?? "",
     priority: priorities[priority?.[1]?.toLowerCase() ?? ""] ?? "none",
     estimate: estimate ? String(minutes(estimate[1]!, estimate[2]!)) : "",
     after: relative ? minutes(relative[1]!, relative[2]!) : undefined,
     week: weekly?.[1]?.toLowerCase(), weekday: weekly?.[2]?.toLowerCase(),
+    monthly: monthly ? { day: Number(monthly[1]) || (monthly[3] ? 1 : 31) } : undefined,
+    yearly: yearly ? { month: months.indexOf(yearly[1]!.toLowerCase()) + 1 || Number(yearly[1]), day: Number(yearly[2]) } : undefined,
+    workday: !!workday, every: interval ? intervalDays(interval) : undefined,
     daily: !!daily, day: day?.[2]?.toLowerCase(), due: !!due, reminder: !!reminder, time,
   };
 }
@@ -123,10 +161,9 @@ export function captureChips(text: string, clock: CaptureClock, language: string
   const chips: CaptureChip[] = [];
   if (parsed.tokens.when.length) {
     const day = dayLabel(draft.date, language, today);
-    const kind = draft.kind === "due" ? (en ? "Due " : "截止 ") : draft.kind === "daily" ? (en ? "Every day " : "每天 ")
-      : draft.kind === "weekly" ? (en ? "Weekly " : "每周 ") : "";
-    const when = draft.kind === "daily" || draft.kind === "weekly" ? "" : `${day} `;
-    chips.push({ key: "when", label: `${kind}${when}${draft.time.slice(0, 5)}`.trim(), tokens: parsed.tokens.when });
+    const rule = captureRule(draft);
+    const when = rule ? ruleLabel(rule, language) : `${draft.kind === "due" ? (en ? "Due " : "截止 ") : ""}${day}`;
+    chips.push({ key: "when", label: `${when} ${draft.time.slice(0, 5)}`.trim(), tokens: parsed.tokens.when });
   }
   if (draft.remind) chips.push({ key: "remind", label: en ? "Remind" : "提醒", tokens: parsed.tokens.reminder ? [parsed.tokens.reminder] : [] });
   if (draft.priority !== "none") chips.push({
@@ -155,7 +192,9 @@ export function parseCapture(text: string, { now, timezone }: CaptureClock): Cap
   const parsed = recognize(text);
   const current = DateTime.fromISO(now, { zone: timezone });
   const { title, project, priority, estimate, notes, weekday, day, week } = parsed;
-  const kind = week === "每" || week === "every" ? "weekly" : parsed.daily ? "daily" : parsed.due ? "due" : "plan";
+  const kind = parsed.monthly ? "monthly" : parsed.yearly ? "yearly" : parsed.workday ? "workday"
+    : parsed.every && parsed.every > 1 ? "interval"
+    : week === "每" || week === "every" ? "weekly" : parsed.daily || parsed.every === 1 ? "daily" : parsed.due ? "due" : "plan";
   let date = current.toISODate()!;
   let time = parsed.time;
   let relativeInstant: string | undefined;
@@ -176,8 +215,13 @@ export function parseCapture(text: string, { now, timezone }: CaptureClock): Cap
       if (week === "下" || (week !== "本" && (days < 0 || (days === 0 && (passed || week === "next"))))) days += 7;
     }
     date = current.plus({ days }).toISODate()!;
+    // Rules that name their own day start on the next one it falls on.
+    const rule: RecurrenceRule | null = parsed.monthly ? { kind: "monthly", ...parsed.monthly } : parsed.yearly ? { kind: "yearly", ...parsed.yearly }
+      : parsed.workday ? { kind: "workday" } : null;
+    if (rule) date = nextOccurrence(rule, date, date) ?? "invalid";
   }
   return { title, project, priority, estimate, notes, kind, date, time, timezone, relativeInstant,
+    ...(kind === "interval" ? { every: parsed.every } : {}), ...(parsed.monthly?.day === 31 ? { monthEnd: true } : {}),
     remind: parsed.reminder || (!!time && kind !== "due") };
 }
 
@@ -212,10 +256,9 @@ export function capturePayload(draft: CaptureDraft): CreateTaskInput {
   const { title, notes, project, priority, estimate, timezone, kind, date, time, remind } = draft;
   const common = { title, notes: notes.trim() || null, project: project.trim() || null, priority, timezone,
     estimateMinutes: estimate === "" ? null : Number(estimate) };
-  if (kind === "daily" || kind === "weekly") {
-    const weekday = DateTime.fromISO(date, { zone: timezone }).weekday;
-    return CreateTaskInput.parse({ ...common, startDate: date,
-      repeat: kind === "daily" ? { kind } : { kind, weekdays: [weekday] },
+  const repeat = captureRule(draft);
+  if (repeat) {
+    return CreateTaskInput.parse({ ...common, startDate: date, repeat,
       scheduledTime: time.slice(0, 5) || undefined, reminderTime: remind ? time.slice(0, 5) : undefined });
   }
   const instant = time ? localTarget(draft).toUTC().toISO() : null;

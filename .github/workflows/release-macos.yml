@@ -19,6 +19,7 @@ jobs:
     timeout-minutes: 15
     outputs:
       version: ${{ steps.contract.outputs.version }}
+      macos: ${{ steps.signing.outputs.macos }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -38,7 +39,9 @@ jobs:
           fs.appendFileSync(process.env.GITHUB_OUTPUT, `version=${release.version}\n`);
           console.log(`Validated ${release.tag}, notes: ${release.notes}`);
           NODE
-      - name: Check required secrets before starting macOS runners
+      # Without an Apple certificate the release has the Windows installers only.
+      - name: See whether this repository can sign for macOS
+        id: signing
         env:
           MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
           MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
@@ -50,9 +53,14 @@ jobs:
           for name in MACOS_CERTIFICATE MACOS_CERTIFICATE_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID; do
             [ -n "${!name}" ] || missing+=("$name")
           done
-          if [ "${#missing[@]}" -gt 0 ]; then
+          if [ "${#missing[@]}" -eq 5 ]; then
+            echo '::warning::No Apple signing secrets: this release is for Windows only.'
+            echo 'macos=false' >> "$GITHUB_OUTPUT"
+          elif [ "${#missing[@]}" -gt 0 ]; then
             printf '::error::Missing repository secrets: %s\n' "${missing[*]}"
             exit 1
+          else
+            echo 'macos=true' >> "$GITHUB_OUTPUT"
           fi
       - run: npm ci
       - run: npm run check
@@ -60,6 +68,7 @@ jobs:
   build:
     name: Build, sign and notarize (${{ matrix.arch }})
     needs: validate
+    if: needs.validate.outputs.macos == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -190,6 +199,8 @@ jobs:
       - run: npm run desktop:build
       - run: cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml
         id: rust-check
+      - name: Native runtime, command line and MCP against the TypeScript suites
+        run: npm run test:rust
       - run: npm run windows:build -- --release
       - run: node scripts/smoke-windows-install.mjs
         env:
@@ -221,7 +232,9 @@ jobs:
 
   publish:
     name: Publish complete release
-    if: github.event_name == 'push'
+    if: >-
+      !cancelled() && github.event_name == 'push' && needs.validate.result == 'success' && needs.windows.result == 'success' &&
+      (needs.build.result == 'success' || (needs.build.result == 'skipped' && needs.validate.outputs.macos == 'false'))
     needs: [validate, build, windows]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -239,25 +252,11 @@ jobs:
       - name: Verify complete asset set and checksums
         env:
           RELEASE_VERSION: ${{ needs.validate.outputs.version }}
-        run: |
-          cd release-assets
-          for arch in arm64 x64; do
-            file="TodoCue-${RELEASE_VERSION}-macOS-${arch}.dmg"
-            test -s "$file"
-            test -s "$file.sha256"
-            sha256sum --check "$file.sha256"
-          done
-          for arch in arm64 x64; do
-            for suffix in setup.exe online-setup.exe; do
-              file="TodoCue-${RELEASE_VERSION}-Windows-${arch}-${suffix}"
-              test -s "$file"
-              test -s "$file.sha256"
-              sha256sum --check "$file.sha256"
-            done
-          done
-          sha256sum "TodoCue-${RELEASE_VERSION}-macOS-"*.dmg "TodoCue-${RELEASE_VERSION}-Windows-"*-setup.exe > SHA256SUMS
+          RELEASE_MACOS: ${{ needs.validate.outputs.macos }}
+        run: node scripts/verify-release-assets.mjs release-assets
       - name: Upload to a draft, then publish
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_VERSION: ${{ needs.validate.outputs.version }}
+          RELEASE_MACOS: ${{ needs.validate.outputs.macos }}
         run: bash scripts/ci-publish-release.sh

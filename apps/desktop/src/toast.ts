@@ -19,12 +19,16 @@ export type UndoAction =
       expectedVersion: number;
     };
 
+import type { Task } from "@todocue/shared";
+
 export type ToastKind = "info" | "error";
 
 export interface NotifyInput {
   message: string;
   kind?: ToastKind;
   undo?: UndoAction;
+  /** This one keeps being put off: offer another way with it. */
+  rethink?: Task;
 }
 
 export interface Toast extends NotifyInput {

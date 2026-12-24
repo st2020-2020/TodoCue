@@ -65,3 +65,18 @@ body[data-platform="windows"] .snooze-dialog {
 }
 .snooze-quick { flex-wrap: wrap; }
 .snooze-quick button small { margin-left: 6px; font-size: 11px; font-variant-numeric: tabular-nums; opacity: .6; }
+
+/* Any other day: the calendar, a time if there is one. */
+.postpone-dialog { padding: 16px; }
+.postpone-dialog form { grid-template-rows: none; }
+.rethink-ways { display: grid; gap: 6px; margin: 14px 0; }
+.snooze-dialog .rethink-ways button { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 52px; padding: 6px 14px; border-radius: 16px; text-align: start; }
+.rethink-ways svg { flex: none; color: var(--orange); }
+.rethink-ways small { display: block; font-size: var(--fs-sm); color: var(--muted); }
+.rethink-dialog .snooze-actions { padding: 0; border: 0; }
+.postpone-dialog .snooze-actions { padding: 12px 0 0; }
+.postpone-dialog .date-picker { margin: 10px 0; }
+.postpone-time { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: var(--fs-sm); color: var(--muted); }
+.postpone-time label { display: flex; align-items: center; gap: 8px; color: var(--text); }
+.postpone-moves { margin: 8px 0 0; font-size: var(--fs-sm); color: var(--muted); }
+.postpone-note { margin: 8px 0 0; font-size: var(--fs-sm); color: var(--danger); }

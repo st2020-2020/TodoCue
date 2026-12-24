@@ -30,6 +30,16 @@ pub fn check_legacy_client() -> Result<(), String> {
 #[cfg(all(windows, test))]
 #[path = "win_activation_tests.rs"]
 mod win_activation_tests;
+/// For every WebView window: they share one browser process, which refuses to start another window
+/// with other arguments. The panel gets the same ones from `tauri.conf.json` (`additionalBrowserArgs`),
+/// because Tauri creates it before any of our code runs. The first three features are the ones Tauri turns off by itself.
+/// SkiaGraphite is the browser's new renderer: it compiles its shaders the first time something is
+/// drawn, which held the first task or timeline opened up for 150–400 ms after every start
+/// (measured; the older renderer takes 34–67 ms).
+#[cfg(windows)]
+pub const BROWSER_ARGS: &str =
+    "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,SkiaGraphite";
+
 #[cfg(windows)]
 #[path = "windows_activation.rs"]
 mod windows_activation;
@@ -380,6 +390,32 @@ fn fullscreen_detection_skips_only_click_through_layered_windows() {
     assert!(!click_through_overlay(0));
 }
 
+/// The desktop, the taskbar, and what Windows itself draws over the whole screen for a moment:
+/// switching windows, the task view, Start and search. None of them is a program in full screen.
+#[cfg(windows)]
+const SHELL: [&str; 9] = [
+    "Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd",
+    "XamlExplorerHostIslandWindow", "MultitaskingViewFrame", "TaskSwitcherWnd", "ForegroundStaging", "Windows.UI.Core.CoreWindow",
+];
+
+/// Whether a window that covers its screen means to be alone there. One with a title bar does not,
+/// nor one that is only maximized where nothing is kept free: a second screen without a taskbar, or
+/// a taskbar that hides itself.
+#[cfg(windows)]
+fn immersive(style: u32, maximized: bool, all_free: bool) -> bool {
+    style & windows::Win32::UI::WindowsAndMessaging::WS_CAPTION.0 == 0 && !(maximized && all_free)
+}
+
+#[cfg(all(windows, test))]
+#[test]
+fn a_maximized_program_without_a_title_bar_is_not_full_screen() {
+    use windows::Win32::UI::WindowsAndMessaging::*;
+    let (bare, titled) = (WS_POPUP.0 | WS_VISIBLE.0, WS_OVERLAPPEDWINDOW.0 | WS_VISIBLE.0);
+    assert!(immersive(bare, false, false) && immersive(bare, false, true), "a game, slides, a video");
+    assert!(immersive(bare, true, false), "over the taskbar on purpose");
+    assert!(!immersive(bare, true, true) && !immersive(titled, true, true) && !immersive(titled, false, false));
+}
+
 #[cfg(windows)]
 pub fn fullscreen_monitor(target: windows::Win32::Graphics::Gdi::HMONITOR) -> bool {
     use windows::Win32::{
@@ -414,7 +450,7 @@ pub fn fullscreen_monitor(target: windows::Win32::Graphics::Gdi::HMONITOR) -> bo
             let mut class = [0_u16; 128];
             let count = GetClassNameW(hwnd, &mut class);
             let class = String::from_utf16_lossy(&class[..count.max(0) as usize]);
-            if ["Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"].contains(&class.as_str()) { continue; }
+            if SHELL.contains(&class.as_str()) { continue; }
             let mut rect = RECT::default();
             if GetWindowRect(hwnd, &mut rect).is_ok() && center_x >= rect.left && center_x < rect.right && center_y >= rect.top && center_y < rect.bottom {
                 // Cursor and annotation overlays can span the monitor. Check the app underneath.
@@ -426,16 +462,6 @@ pub fn fullscreen_monitor(target: windows::Win32::Graphics::Gdi::HMONITOR) -> bo
             }
         }
         let Some(foreground) = candidate else { return false; };
-        // A maximized decorated window and the desktop are not immersive fullscreen.
-        if GetWindowLongPtrW(foreground, GWL_STYLE) as u32 & WS_CAPTION.0 != 0 {
-            return false;
-        }
-        let mut class = [0_u16; 128];
-        let count = GetClassNameW(foreground, &mut class);
-        let class = String::from_utf16_lossy(&class[..count.max(0) as usize]);
-        if class == "Progman" || class == "WorkerW" {
-            return false;
-        }
         let mut rect = RECT::default();
         if GetWindowRect(foreground, &mut rect).is_err() {
             return false;
@@ -453,6 +479,10 @@ pub fn fullscreen_monitor(target: windows::Win32::Graphics::Gdi::HMONITOR) -> bo
             return false;
         }
         let monitor = info.rcMonitor;
+        let style = GetWindowLongPtrW(foreground, GWL_STYLE) as u32;
+        if !immersive(style, IsZoomed(foreground).as_bool(), info.rcWork == monitor) {
+            return false;
+        }
         let frame = |left: i32, top: i32, right: i32, bottom: i32| Frame {
             x: left as f64,
             y: top as f64,
@@ -1043,4 +1073,14 @@ fn read_display_details(window: &WebviewWindow) -> Result<Vec<DisplayDetails>, S
             })
         }).collect()
     }).ok_or_else(|| "Could not read connected displays".into())
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn every_window_starts_the_browser_with_the_same_arguments() {
+    let config: serde_json::Value =
+        serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+    for window in config["app"]["windows"].as_array().unwrap() {
+        assert_eq!(window["additionalBrowserArgs"], BROWSER_ARGS);
+    }
 }

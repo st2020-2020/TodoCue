@@ -1,5 +1,6 @@
 import type { ReactNode, RefObject } from "react";
 import { motion, useIsPresent } from "motion/react";
+import { platform } from "./platform.js";
 import { spring } from "./tokens.js";
 
 /** One page of the panel. A leaving page is inert and hidden from assistive tech while it fades. */
@@ -15,6 +16,9 @@ export function RouteSurface({
   reveal?: RefObject<HTMLDivElement | null>;
 }) {
   const present = useIsPresent();
+  // Words on bare paper: two pages must never be half visible at once, so on Windows the old one is
+  // nearly gone before the new one shows.
+  const bare = platform === "windows";
   return (
     <motion.div
       className="page-content"
@@ -22,15 +26,15 @@ export function RouteSurface({
       aria-hidden={!present}
       ref={reveal}
       style={{ zIndex: depth }}
-      initial={{ y: reduced ? 0 : 14, opacity: 0 }}
+      initial={{ y: reduced ? 0 : bare ? 10 : 14, opacity: 0 }}
       animate={{ y: 0, opacity: 1 }}
       exit={{
         opacity: 0,
-        transition: { duration: reduced ? 0.12 : 0.1, ease: "easeIn" },
+        transition: bare ? { duration: 0.07, ease: "easeOut" } : { duration: reduced ? 0.12 : 0.1, ease: "easeIn" },
       }}
       transition={{
         y: spring(0.34, 0.9),
-        opacity: { duration: 0.12, ease: "easeOut" },
+        opacity: { duration: bare ? 0.16 : 0.12, delay: bare ? 0.05 : 0, ease: "easeOut" },
       }}
     >
       {children}

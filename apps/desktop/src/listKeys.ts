@@ -5,7 +5,7 @@
  */
 export type ListKey =
   | { kind: "move"; by: 1 | -1 }
-  | { kind: "task"; action: "complete" | "snooze" | "tomorrow" | "edit" | "cancel" | "requestDelete" }
+  | { kind: "task"; action: "complete" | "snooze" | "tomorrow" | "postpone" | "edit" | "cancel" | "requestDelete" }
   | { kind: "view"; view: "today" | "upcoming" | "all" }
   | { kind: "type" }
   | { kind: "help" };
@@ -19,6 +19,7 @@ export function listKey(event: Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey"
     case "x": return { kind: "task", action: "complete" };
     case "s": return { kind: "task", action: "snooze" };
     case "t": return { kind: "task", action: "tomorrow" };
+    case "p": return { kind: "task", action: "postpone" };
     case "e": return { kind: "task", action: "edit" };
     case "w": return { kind: "task", action: "cancel" };
     case "Delete": return { kind: "task", action: "requestDelete" };
@@ -49,7 +50,7 @@ export function stepFocus(rows: HTMLElement[], active: Element | null, by: 1 | -
 
 export const KEY_CARD: [string, string, string][] = [
   ["j / ↓", "下一项", "Next task"], ["k / ↑", "上一项", "Previous task"], ["↵", "打开详情", "Open"],
-  ["x", "完成", "Complete"], ["s", "稍后提醒 10 分钟", "Snooze 10 min"], ["t", "改期到明天", "Move to tomorrow"],
+  ["x", "完成", "Complete"], ["s", "稍后提醒 10 分钟", "Snooze 10 min"], ["t", "推迟到明天", "Put off until tomorrow"], ["p", "推迟到…", "Put off until…"],
   ["e", "编辑", "Edit"], ["w", "不做了", "Won't do"], ["Del", "删除…", "Delete…"],
   ["1 2 3", "今天 · 即将到来 · 全部", "Today · Upcoming · All"], ["/", "开始输入", "Type a task"], ["?", "显示这张卡", "Show this card"],
 ];

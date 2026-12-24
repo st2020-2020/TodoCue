@@ -7,8 +7,8 @@ const placements = {
   left: ["查看左侧浮条", "Show left bar"], right: ["查看右侧浮条", "Show right bar"],
 } as const;
 
-export function EdgePreviewButton({ settings, disabled, onEnable }: {
-  settings: DesktopSettings; disabled: boolean; onEnable?: () => Promise<void>;
+export function EdgePreviewButton({ settings, disabled, onEnable, onShown }: {
+  settings: DesktopSettings; disabled: boolean; onEnable?: () => Promise<void>; onShown?: () => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -21,6 +21,7 @@ export function EdgePreviewButton({ settings, disabled, onEnable }: {
     try {
       if (!settings.notchEnabled) await onEnable?.();
       await previewEdge();
+      onShown?.();
     } catch {
       setFailed(true);
     } finally {

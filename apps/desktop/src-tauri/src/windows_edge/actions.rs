@@ -1,5 +1,6 @@
 use super::{
     model::{utc_ms, Action, Mode, Surface, MAX_MINUTES},
+    postpone::{self, Moved},
     Request,
 };
 use serde_json::{json, Value};
@@ -9,6 +10,8 @@ pub struct TaskChange {
     pub id: String,
     pub version: u64,
     pub minutes: Option<u32>,
+    /// Putting it off: the fields to write, and what to show once they are written.
+    pub moved: Option<(Value, Moved)>,
 }
 
 pub fn custom_minutes(input: &str) -> Option<u32> {
@@ -23,8 +26,14 @@ pub fn custom_minutes(input: &str) -> Option<u32> {
 
 impl TaskChange {
     pub fn prepare(action: Action, surface: &Surface, now: u64) -> Option<Self> {
+        let mut moved = None;
         let (id, version, minutes) = match action {
             Action::Complete(id, version) => (id, version, None),
+            Action::Move(id, version, when) => {
+                let task = surface.data.tasks.iter().find(|task| task.id == id && task.version == version)?;
+                moved = Some(postpone::change(&task.plan, when, &surface.data.date, now)?);
+                (id, version, None)
+            }
             Action::Snooze(id, version, minutes) if (1..=MAX_MINUTES).contains(&minutes) => {
                 (id, version, Some(minutes))
             }
@@ -55,10 +64,21 @@ impl TaskChange {
             id,
             version,
             minutes,
+            moved,
         })
     }
 
     pub fn request(&self) -> Request {
+        if let Some((fields, _)) = &self.moved {
+            let mut body = fields.clone();
+            body["expectedVersion"] = json!(self.version);
+            return Request {
+                method: "PATCH".into(),
+                path: format!("/tasks/{}", self.id),
+                body: Some(body),
+                idempotency_key: None,
+            };
+        }
         let mut body = json!({ "expectedVersion": self.version });
         let action = if let Some(minutes) = self.minutes {
             body["minutes"] = json!(minutes);
@@ -81,12 +101,16 @@ impl TaskChange {
             && task["version"]
                 .as_u64()
                 .is_some_and(|version| version > self.version)
-            && if self.minutes.is_some() {
+            && if self.moved.is_some() {
+                task["status"] == "todo"
+            } else if self.minutes.is_some() {
                 task["status"] == "todo" && utc_ms(&task["reminderAt"]).is_some()
             } else {
                 task["status"] == "done"
             };
-        if valid {
+        if let Some((_, moved)) = self.moved.as_ref().filter(|_| valid) {
+            surface.postponed(&self.id, self.version, *moved, task, now);
+        } else if valid {
             surface.acknowledge(&self.id, self.version, self.minutes, task, now);
         }
         valid

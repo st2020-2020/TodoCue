@@ -11,6 +11,9 @@ import {
 } from "./bridge.js";
 import { NotchPreferences } from "./NotchPreferences.js";
 import { AppleSyncSettings } from "./AppleSyncSettings.js";
+import { PhoneReminders } from "./PhoneReminders.js";
+import { ReminderSound } from "./ReminderSound.js";
+import type { ToolId } from "./Toolbox.js";
 import { describeError } from "./errors.js";
 import { recentFailed } from "./notification.js";
 import { retryResultLabel } from "./notificationBanner.js";
@@ -22,12 +25,14 @@ import "./settings.css";
 type SettingsStatus = NotificationStatus & { doctor: DoctorReport };
 interface FailedReminder { reminder: Reminder; title: string | null }
 
-export function SettingsPage({ settings, setSettings, online, onError, onReconnect }: {
+export function SettingsPage({ settings, setSettings, online, onError, onReconnect, onTool }: {
   settings: DesktopSettings;
   setSettings: (settings: DesktopSettings) => void;
   online: boolean;
   onError: (message: string) => void;
   onReconnect: () => Promise<void>;
+  /** Pages that belong to the settings but are too long for a tab. */
+  onTool: (tool: ToolId) => void;
 }) {
   const language = settings.language;
   const en = language === "en";
@@ -131,6 +136,9 @@ export function SettingsPage({ settings, setSettings, online, onError, onReconne
   }
   const doctor = status?.doctor;
   const dataPath = doctor?.home ?? "";
+  const pageLink = (tool: ToolId, label: string, hint: string) => (
+    <button type="button" className="settings-link" onClick={() => onTool(tool)}><span>{label}<small>{hint}</small></span><ChevronRightIcon /></button>
+  );
   const sections = [
     { id: "general", label: text("通用", "General"), icon: MixerHorizontalIcon },
     { id: "notch", label: platform === "windows" ? text("常驻", "Desktop") : text("刘海", "Notch"), icon: DesktopIcon },
@@ -216,6 +224,12 @@ export function SettingsPage({ settings, setSettings, online, onError, onReconne
               <SettingsButton disabled={!online || working || !status || status.actions.test === false} onClick={() => void perform(() => sendTestNotification(language))}><BellIcon />{text("发送测试通知", "Send a test notification")}</SettingsButton>
               {statusFailed && <SettingsButton disabled={!online || working} onClick={() => void perform(runDiagnostics)}><ReloadIcon />{text("重新检查", "Check again")}</SettingsButton>}
             </div>
+            <p className={`${hintClass} tw:mt-3`}>{text("如果开启了专注模式，需要在专注模式的允许应用里加入 TodoCue，否则提醒可能被隐藏。", "If Focus mode is on, add TodoCue to its allowed apps, otherwise reminders may be hidden.")}</p>
+            {platform === "windows" && <ReminderSound value={settings.reminderSound} language={language} disabled={saving} onChange={reminderSound => void persist({ reminderSound })} />}
+            <div className="settings-links tw:mt-6">
+              {pageLink("policy", text("勿扰与隐私", "Quiet hours & privacy"), text("安静时段、开会静默、隐藏内容", "Quiet times, meetings, hidden content"))}
+            </div>
+            <PhoneReminders language={language} online={online} />
             {failed && failed.length > 0 && <section className="tw:mt-6 tw:grid tw:gap-3" aria-label={text("最近失败的提醒", "Recent failed reminders")}>
               <h3 className="tw:text-sm tw:font-semibold">{text("最近失败的提醒", "Recent failed reminders")}</h3>
               <ul className="tw:grid tw:gap-2">{failed.map(({ reminder, title }) => <li key={reminder.id} className="tw:grid tw:gap-0.5 tw:rounded-xl tw:border tw:border-(--s-line) tw:bg-(--s-fill) tw:px-3 tw:py-2">
@@ -225,7 +239,6 @@ export function SettingsPage({ settings, setSettings, online, onError, onReconne
               <SettingsButton disabled={!online || working} onClick={() => void perform(async () => retryResultLabel((await client.retryFailedReminders()).requeued, language))}><ReloadIcon />{text("重新发送", "Re-send")}</SettingsButton>
               <p className={hintClass}>{text("只会重新发送最近 24 小时内失败的提醒。", "Only reminders that failed in the last 24 hours are re-sent.")}</p>
             </section>}
-            <p className={`${hintClass} tw:mt-5`}>{text("如果开启了专注模式，需要在专注模式的允许应用里加入 TodoCue，否则提醒可能被隐藏。", "If Focus mode is on, add TodoCue to its allowed apps, otherwise reminders may be hidden.")}</p>
           </SettingsTransition>
         </Tabs.Content>
         {platform === "macos" && <Tabs.Content value="sync" className="settings-tab-content">
@@ -244,6 +257,11 @@ export function SettingsPage({ settings, setSettings, online, onError, onReconne
                 })}>{native ? <ArchiveIcon /> : <CopyIcon />}{native ? text("打开数据文件夹", "Open data folder") : text("复制路径", "Copy path")}</SettingsButton>
               </div>}
             </SettingField>
+            <div className="settings-links tw:mt-6">
+              {pageLink("protection", text("回收站与备份", "Trash & backups"), text("找回删掉的任务，恢复到某一天", "Bring back deleted tasks or an earlier day"))}
+              {pageLink("outlook", text("Outlook 日历", "Outlook calendar"), text("导入或导出 .ics 文件", "Import or export .ics files"))}
+              {platform === "windows" && pageLink("updates", text("版本更新", "Updates"), `TodoCue ${doctor?.runtimeVersion ?? ""}`)}
+            </div>
             <details className="settings-diagnostics tw:mt-6 tw:border-t tw:border-(--s-line) tw:pt-4">
               <summary className="tw:flex tw:cursor-pointer tw:items-center tw:justify-between tw:gap-2 tw:py-1 tw:text-xs tw:font-medium">{text("连接与诊断", "Connection & diagnostics")}<ChevronRightIcon /></summary>
               <dl className="tw:my-4 tw:grid tw:grid-cols-[auto_1fr] tw:gap-x-4 tw:gap-y-3 tw:text-[11px]">

@@ -5,6 +5,9 @@ mod toast_action;
 #[cfg(any(windows, test))]
 #[path = "../windows_home.rs"]
 mod windows_home;
+#[cfg(windows)]
+#[path = "../sound.rs"]
+mod sound;
 #[cfg(any(windows, test))]
 fn notification_target(task: &str, periodic: &str, home: &std::path::Path) -> String {
     let mut url = url::Url::parse("todocue://open").unwrap();
@@ -199,6 +202,7 @@ struct ToastContent<'a> {
     title: &'a str,
     subtitle: &'a str,
     body: &'a str,
+    /// Where a click goes; empty when nothing on this computer opens TodoCue links.
     target: &'a str,
     sound: bool,
     open_label: &'a str,
@@ -212,7 +216,9 @@ fn toast_xml(content: &ToastContent, with_actions: bool) -> String {
         .into_iter()
         .map(|line| format!("<text>{}</text>", escape(&line)))
         .collect();
-    let actions = if !with_actions {
+    // A link nobody handles makes Windows offer the Store, so the toast then only informs.
+    let linked = !target.is_empty();
+    let actions = if !with_actions || !linked {
         String::new()
     } else if let Some(buttons) = &content.quick_actions {
         let buttons: String = buttons
@@ -241,7 +247,18 @@ fn toast_xml(content: &ToastContent, with_actions: bool) -> String {
     } else {
         "<audio silent=\"true\"/>"
     };
-    format!("<toast activationType=\"protocol\" launch=\"{target}\"><visual><binding template=\"ToastGeneric\">{texts}</binding></visual>{actions}{audio}</toast>")
+    let launch = if linked { format!(" activationType=\"protocol\" launch=\"{target}\"") } else { String::new() };
+    format!("<toast{launch}><visual><binding template=\"ToastGeneric\">{texts}</binding></visual>{actions}{audio}</toast>")
+}
+/// The program in a registered `shell\open\command`: quoted, or everything before the first space.
+#[cfg(any(windows, test))]
+fn command_program(command: &str) -> Option<&str> {
+    let command = command.trim();
+    let program = match command.strip_prefix('"') {
+        Some(rest) => rest.split('"').next(),
+        None => command.split(' ').next(),
+    };
+    program.filter(|program| !program.is_empty())
 }
 /// WinRT DateTime ticks (100 ns since 1601-01-01 UTC) for `now + ttl`.
 #[cfg(any(windows, test))]
@@ -281,6 +298,16 @@ mod win {
                 .create(&path)
                 .and_then(|key| key.set_string("DisplayName", APP_DISPLAY_NAME))
                 .is_ok()
+    }
+    /// Whether `todocue:` links open an app that is really there. A copy that was never installed
+    /// has no handler, and one deleted by hand leaves a handler that points nowhere.
+    pub fn links_open() -> bool {
+        windows_registry::CLASSES_ROOT
+            .open(r"todocue\shell\open\command")
+            .and_then(|key| key.get_string(""))
+            .is_ok_and(|command| {
+                command_program(&command).is_some_and(|program| std::path::Path::new(program).is_file())
+            })
     }
     pub fn notifier() -> windows::core::Result<ToastNotifier> {
         ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(APP_USER_MODEL_ID))
@@ -442,6 +469,11 @@ fn run() -> Result<serde_json::Value, Box<dyn std::error::Error>> {
                 std::env::var_os("TODOCUE_HOME").ok_or("Notification data directory is missing")?,
             )
         };
+        // With a sound of our own chosen the notification itself comes silently. Ours starts with it,
+        // as the light on the edge bar does, and is not played where the system would keep quiet.
+        let chosen = if sound { sound::chosen(&home) } else { "off".into() };
+        let own = sound::wave(&chosen).filter(|_| !sound::unwanted());
+        let sound = sound && chosen == "system";
         let task = value("--task-id");
         let periodic = value("--periodic-id");
         let id = value("--id");
@@ -449,8 +481,10 @@ fn run() -> Result<serde_json::Value, Box<dyn std::error::Error>> {
         let target = notification_target(task, periodic, &home);
         let chinese = is_chinese(value("--language"), win::ui_language());
         let (open_label, dismiss_label) = kind.action_labels(chinese);
+        let linked = win::links_open();
         let quick_actions = std::env::var("TODOCUE_TOAST_TICKETS")
             .ok()
+            .filter(|_| linked)
             .and_then(|raw| quick_actions(kind, &raw, &home, chinese));
         let open_label = match (quick_actions.is_some(), chinese) {
             (true, true) => "详情",
@@ -461,13 +495,14 @@ fn run() -> Result<serde_json::Value, Box<dyn std::error::Error>> {
             title: localized_text(&options, "--title", chinese),
             subtitle: localized_text(&options, "--subtitle", chinese),
             body: localized_text(&options, "--body", chinese),
-            target: &target,
+            target: if linked { &target } else { "" },
             sound,
             open_label,
             dismiss_label,
             quick_actions,
         };
         let tag = kind.tag(&target, id);
+        let playing = own.map(|file| std::thread::spawn(move || sound::play(&file)));
         let mut failures = Vec::new();
         for (with_actions, style) in [(true, "banner"), (false, "basic")] {
             let xml = toast_xml(&content, with_actions);
@@ -479,6 +514,9 @@ fn run() -> Result<serde_json::Value, Box<dyn std::error::Error>> {
                     ));
                 }
                 Ok(shown) => {
+                    if let Some(playing) = playing {
+                        let _ = playing.join();
+                    }
                     return Ok(serde_json::json!({
                         "ok":true,"channel":"windows-toast","style":style,
                         "actions": with_actions && content.quick_actions.is_some(),
@@ -605,6 +643,25 @@ mod tests {
         ));
         assert!(!xml.contains("<audio"));
         assert!(xml.ends_with("</actions></toast>"));
+    }
+    #[test]
+    fn without_a_link_handler_the_toast_only_informs() {
+        let mut toast = content(false);
+        toast.target = "";
+        for with_actions in [true, false] {
+            let xml = super::toast_xml(&toast, with_actions);
+            assert!(xml.starts_with("<toast><visual>"), "{xml}");
+            assert!(!xml.contains("todocue://") && !xml.contains("<action"), "{xml}");
+            assert!(xml.contains("<audio silent=\"true\"/>"));
+        }
+    }
+    #[test]
+    fn the_registered_program_is_read_with_and_without_quotes() {
+        let program = super::command_program;
+        assert_eq!(program(r#""C:\Program Files\TodoCue\todocue-desktop.exe" "%1""#), Some(r"C:\Program Files\TodoCue\todocue-desktop.exe"));
+        assert_eq!(program(r"C:\TodoCue\todocue-desktop.exe %1"), Some(r"C:\TodoCue\todocue-desktop.exe"));
+        assert_eq!(program("  "), None);
+        assert_eq!(program(r#""""#), None);
     }
     #[test]
     fn silent_toast_keeps_audio_silent_after_actions() {

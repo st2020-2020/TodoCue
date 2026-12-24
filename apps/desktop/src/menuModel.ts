@@ -3,6 +3,8 @@ import type { IconName } from "./icons.js";
 /** One row of a context menu. Pure data, so menus can be built and tested without a DOM. */
 export type MenuItem =
   | { kind: "separator" }
+  /** What the items below are for. */
+  | { kind: "title"; label: string }
   | {
       kind: "item";
       id: string;
@@ -11,6 +13,10 @@ export type MenuItem =
       danger?: boolean;
       /** Already formatted for the platform, e.g. `formatMenuShortcut(["mod", "N"])`. */
       shortcut?: string;
+      /** What picking it comes to, on the right: the exact time behind "tonight". */
+      detail?: string;
+      /** Something to know before picking it, on a line of its own. */
+      note?: string;
       /** A key that picks this item while the menu is open (matched case-insensitively). */
       accessKey?: string;
       disabled?: boolean;
@@ -35,11 +41,11 @@ export interface MenuPlacement {
  * It opens down-right of the pointer and flips to the other side of it when that edge would be
  * crossed, then clamps so a margin is always kept.
  */
-export function placeMenu(anchor: Point, size: Size, viewport: Size, margin = 8): MenuPlacement {
+export function placeMenu(anchor: Point & { alignRight?: boolean }, size: Size, viewport: Size, margin = 8): MenuPlacement {
   const room = (extent: number) => Math.max(0, extent - margin * 2);
   const height = Math.min(size.height, room(viewport.height));
   const maxHeight = size.height > room(viewport.height) ? room(viewport.height) : undefined;
-  const flippedX = anchor.x + size.width + margin > viewport.width;
+  const flippedX = !!anchor.alignRight || anchor.x + size.width + margin > viewport.width;
   const flippedY = anchor.y + height + margin > viewport.height;
   const clamp = (value: number, extent: number, viewportExtent: number) =>
     Math.min(Math.max(value, margin), Math.max(margin, viewportExtent - extent - margin));

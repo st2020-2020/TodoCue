@@ -335,6 +335,32 @@ export const migrations: Migration[] = [
         CREATE INDEX activity_at ON activity(at);`);
     },
   },
+  {
+    version: 10,
+    name: "repeat_rules_deferrals_and_focus_days",
+    up(db) {
+      // The fields of repeat rules other than weekly's `weekdays`, as JSON.
+      db.exec("ALTER TABLE series ADD COLUMN rule_data TEXT");
+      // Each time a task's day was put off; `task_stats.planner_deferrals` stays the total.
+      for (const prefix of ["", "trash_"]) db.exec(`
+        CREATE TABLE ${prefix}task_deferrals (
+          task_id TEXT NOT NULL REFERENCES ${prefix}tasks(id) ON DELETE CASCADE,
+          at TEXT NOT NULL,
+          from_day TEXT NOT NULL,
+          to_day TEXT NOT NULL
+        );
+        CREATE INDEX ${prefix}task_deferrals_task ON ${prefix}task_deferrals(task_id);`);
+      // Focused time by local day, for the weekly review. A log like `activity`: rows outlive their
+      // task, and '' stands for focus without one.
+      db.exec(`
+        CREATE TABLE focus_days (
+          day TEXT NOT NULL,
+          task_id TEXT NOT NULL,
+          ms INTEGER NOT NULL,
+          PRIMARY KEY (day, task_id)
+        );`);
+    },
+  },
 ];
 
 export const CURRENT_SCHEMA_VERSION = migrations[migrations.length - 1]!.version;

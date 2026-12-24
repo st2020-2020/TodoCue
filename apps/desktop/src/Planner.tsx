@@ -68,7 +68,7 @@ export function Planner({ language, board, refresh, openTask, startFocus }: Work
   const plan = makePlan(board, snapshot, work, validMinutes ? +minutes : 0, now);
   const duration = (value: number) => `${value}${en ? " min" : " 分钟"}`;
   const priorities = en ? { none: "", low: "Low", medium: "Medium", high: "High" }
-    : { none: "", low: "低优先级", medium: "中优先级", high: "高优先级" };
+    : { none: "", low: "低优先级", medium: "重要", high: "紧急" };
 
   async function save() {
     setBusy(true);

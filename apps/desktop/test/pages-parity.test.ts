@@ -272,8 +272,8 @@ describe("task form for repeating tasks", () => {
     expect(on.scheduledDate).toBeUndefined();
   });
   it("starts the repeat from the planned day", () => {
-    expect(startRepeat({ ...base, scheduledMode: "date", scheduledDate: "2026-11-02" })).toEqual({ start: "2026-11-02" });
-    expect(startRepeat({ ...base, scheduledMode: "none" })).toEqual({});
+    expect(startRepeat({ ...base, scheduledMode: "date", scheduledDate: "2026-11-02" })).toEqual({ start: "2026-11-02", weekdays: [1], monthDay: 2 });
+    expect(startRepeat({ ...base, scheduledMode: "none" })).toMatchObject({ start: base.start });
   });
   it("completes HH:mm inputs with seconds", () => {
     const payload = draftPayload({ ...base, scheduledMode: "time", scheduledDate: "2026-10-19", scheduledTime: "14:30", reminder: "2026-10-19T14:00" }) as Record<string, unknown>;

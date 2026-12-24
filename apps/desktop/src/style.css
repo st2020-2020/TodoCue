@@ -1514,6 +1514,54 @@ body[data-surface="notch"] {
   background: var(--orange);
   color: #fff;
 }
+.composer-popover .repeat-kinds {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  background: none;
+}
+.repeat-kinds button {
+  min-width: 0;
+  background: #80808012;
+}
+.repeat-month-days {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 3px;
+  margin: 12px 0;
+}
+.repeat-month-days button {
+  height: 27px;
+  padding: 0;
+  border-radius: 14px;
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+}
+.repeat-month-days .last-day { grid-column: span 3; background: #80808012; }
+.repeat-month-days .selected { background: var(--orange); color: #fff; }
+.every-days {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 12px 0;
+}
+.every-days label { display: flex; align-items: center; gap: 8px; }
+.every-days input { width: 52px; text-align: center; font-variant-numeric: tabular-nums; }
+.every-days span { display: flex; gap: 4px; }
+.every-days button { min-width: 30px; height: 27px; padding: 0 6px; border-radius: 14px; font-size: var(--fs-xs); background: #80808012; }
+.every-days .selected { background: var(--orange); color: #fff; }
+.repeat-preview {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  margin: 12px 0 0;
+  font-size: var(--fs-xs);
+}
+.repeat-preview span { color: var(--muted); }
+.repeat-preview b { font-weight: 500; font-variant-numeric: tabular-nums; }
 .form-footer {
   padding: 4px 2px;
   display: flex;
@@ -2604,13 +2652,54 @@ body[data-native="true"][data-surface="notch"] .notch {
 .check.is-done::before {
   background: var(--orange);
 }
-/* The orange disc pops in on the pop spring (TaskRow); the ring only changes colour. */
+/* The tick: the button is pressed in and springs back, the orange disc pops in, the mark is drawn.
+   All of it in CSS: the compositor runs it even while the list behind is busy, and a row costs
+   nothing until it is completed. The curve is motionTokens.pop, spring(0.34, 0.58). */
 .check-fill {
   position: absolute;
   inset: 4px;
   border-radius: 50%;
   background: var(--orange);
   pointer-events: none;
+  transform: scale(0.2);
+  opacity: 0;
+  transition: transform 0.2s var(--ease-out), opacity 0.12s linear;
+}
+.check path.check-mark {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  opacity: 0;
+}
+:is(.completing, .is-completed) .check-fill {
+  transform: none;
+  opacity: 1;
+}
+:is(.completing, .is-completed) .check path.check-mark {
+  stroke-dashoffset: 0;
+  opacity: 1;
+}
+.task-row .check { transition: transform var(--dur-snap) var(--ease-out); }
+.completing .check-fill {
+  transition: transform 0.5s cubic-bezier(0.34, 1.56, 0.64, 1), opacity 0.06s linear;
+}
+.completing .check path.check-mark {
+  transition: stroke-dashoffset 0.22s ease-out 0.06s, opacity 0.01s linear 0.06s;
+}
+.completing .check { animation: check-press 0.54s; }
+@supports (transition-timing-function: linear(0, 1)) {
+  .completing .check-fill {
+    transition-timing-function: linear(0, 0.088, 0.288, 0.521, 0.734, 0.903, 1.017, 1.081, 1.105, 1.102, 1.084, 1.06, 1.036, 1.016, 1.002, 0.993, 0.989, 0.989, 0.99, 0.993, 1), linear;
+  }
+}
+@keyframes check-press {
+  0% { transform: none; animation-timing-function: ease-out; }
+  14.8% { transform: scale(0.82); animation-timing-function: ease-out; }
+  44.4% { transform: scale(1.16); animation-timing-function: ease-in-out; }
+  100% { transform: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .completing .check { animation: none; }
+  .completing :is(.check-fill, .check-mark) { transition-duration: 0.12s; transition-delay: 0s; }
 }
 .check::before {
   transition: border-color var(--dur-settle) var(--ease-out);
@@ -2693,6 +2782,9 @@ body[data-native="true"][data-surface="notch"] .notch {
   font-size: var(--fs-xs);
   color: var(--muted);
 }
+.context-menu-title { padding: 5px 11px 3px; font-size: var(--fs-xs); color: var(--muted); }
+.context-menu-label small { display: block; font-size: var(--fs-xs); color: var(--danger); }
+.context-menu-detail { flex: none; padding-left: 14px; font-size: var(--fs-xs); font-variant-numeric: tabular-nums; color: var(--muted); }
 .context-menu-item[data-active="true"] {
   background: #ffffff17;
 }
@@ -2906,6 +2998,18 @@ body[data-native="true"][data-surface="notch"] .notch {
 }
 .periodic-row.selected {
   outline: 1px solid #f26a2e99;
+}
+.field-row.repeat-time input[type="checkbox"] {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+}
+.repeat-time label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
 }
 .repeat-time {
   display: flex;
@@ -3803,3 +3907,8 @@ html[lang="en"] .panel-shell.is-dropping::after { content: "Drop to add as a tas
 .triage-hint.is-right { left: 12px; color: #fff; background: var(--orange); rotate: -6deg; }
 .triage-hint.is-left { right: 12px; color: var(--text); background: #e7e8eb; rotate: 6deg; }
 .triage-card.is-swipeable .triage-tag { transition: opacity var(--dur-snap) var(--ease-out); }
+
+/* A task that keeps being put off says so on its page, with a way out. */
+.detail-title .detail-stuck { display: flex; align-items: center; gap: 6px; margin-top: 6px; font-size: var(--fs-sm); color: var(--muted); }
+.detail-stuck button { padding: 0 4px; color: var(--orange); font-weight: 600; }
+.toast-rethink { color: var(--orange); font-weight: 600; white-space: nowrap; }

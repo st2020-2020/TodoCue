@@ -10,6 +10,7 @@ import {
   MAX_ATTACHMENTS,
   CreateSeriesInput,
   CreateTaskInput,
+  DateString,
   ListRemindersQuery,
   ListTasksQuery,
   RUNTIME_VERSION,
@@ -115,7 +116,7 @@ export function buildMcpServer(getClient: (origin?: string) => TodoCueClient): M
     {
       title: "Create task",
       description:
-        "Create a task. Priority: none (普通), low (低), medium (重要), high (紧急). Set reminderAt explicitly for notifications. Times: scheduledAt/dueAt/reminderAt accept ISO with offset or local ISO (interpreted in timezone). Use scheduledDate/dueDate for date-only plans. Add repeat {kind:'daily'} or {kind:'weekly',weekdays:[1..7]} (1=Mon) to create a recurring series; then scheduledTime/reminderTime (HH:mm) apply per instance. Series have no shared deadline. Attachments apply to the first instance. Pass idempotencyKey to make retries safe.",
+        "Create a task. Priority: none (普通), low (低), medium (重要), high (紧急). Set reminderAt explicitly for notifications. Times: scheduledAt/dueAt/reminderAt accept ISO with offset or local ISO (interpreted in timezone). Use scheduledDate/dueDate for date-only plans. Add repeat to create a recurring series: {kind:'daily'}, {kind:'weekly',weekdays:[1..7]} (1=Mon), {kind:'interval',days:2..365} (every so many days from startDate), {kind:'monthly',day:1..31} (31 = last day), {kind:'yearly',month,day} or {kind:'workday'} (mainland China's working days, holidays and make-up days included); then scheduledTime/reminderTime (HH:mm) apply per instance. Series have no shared deadline. Attachments apply to the first instance. Pass idempotencyKey to make retries safe.",
       inputSchema: CreateTaskInput.extend({ idempotencyKey: z.string().optional() }),
     },
     async ({ idempotencyKey, ...input }) => run(() => c().createTask(input, idempotencyKey ? { idempotencyKey } : undefined)),
@@ -196,7 +197,7 @@ export function buildMcpServer(getClient: (origin?: string) => TodoCueClient): M
   );
   server.registerTool(
     "todocue_create_series",
-    { title: "Create recurring series", description: "Create a daily/weekly series; instances are generated 30 days ahead.", inputSchema: CreateSeriesInput },
+    { title: "Create recurring series", description: "Create a recurring series (daily, weekly, interval, monthly, yearly or workday rule). Instances are generated 30 days ahead, and always at least the next one.", inputSchema: CreateSeriesInput },
     async (input) => run(() => c().createSeries(input)),
   );
   server.registerTool(
@@ -236,6 +237,17 @@ export function buildMcpServer(getClient: (origin?: string) => TodoCueClient): M
     }),
   );
 
+  server.registerTool(
+    "todocue_review",
+    {
+      title: "Weekly review",
+      description: "One week, Monday to Sunday, around date (default this week): tasks done and focus minutes per day and per project, compared with the week before, plus the tasks put off most often.",
+      inputSchema: z.object({ date: DateString.optional() }),
+      annotations: { readOnlyHint: true },
+    },
+    async ({ date }) => run(() => c().review(date)),
+  );
+
   // ---- prompts: ready-made requests that show up as commands in MCP clients ----
   const ask = (text: string) => ({ messages: [{ role: "user" as const, content: { type: "text" as const, text } }] });
   server.registerPrompt("plan_today", {
@@ -253,8 +265,8 @@ export function buildMcpServer(getClient: (origin?: string) => TodoCueClient): M
     description: "What got done this week, what slipped, and what next week holds.",
   }, () => ask([
     "Do a weekly review with TodoCue.",
-    "1. Call todocue_context. Then todocue_list_tasks with status done for the past 7 days, and the open tasks planned or due in the next 7 days.",
-    "2. Summarise in three short parts: done (grouped by project), slipped (overdue or moved more than once), next week (busiest days first).",
+    "1. Call todocue_context and todocue_review. Then todocue_list_tasks for the open tasks planned or due in the next 7 days.",
+    "2. Summarise in three short parts: done (grouped by project, with focused time), slipped (put off or overdue), next week (busiest days first).",
     "3. Suggest at most three changes for next week. Apply none until I confirm.",
   ].join("\n")));
   server.registerPrompt("triage_overdue", {

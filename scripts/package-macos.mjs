@@ -120,10 +120,8 @@ sign(path.join(app, 'Contents/Helpers/TodoCueNotifier.app'));
 // Hardened runtime blocks Calendar and Reminders for the process that asks without this entitlement.
 if (desktop) sign(path.join(app, 'Contents/Helpers/TodoCueAppleSync'), path.join(root, 'scripts/app.entitlements.plist'));
 if (desktop) {
-  // Cargo's Windows-only helper entrypoints are inert stubs on Mac; they are not shipped.
-  for (const name of ['todocue-cli', 'todocue-runtime', 'TodoCueNotifier']) {
-    fs.rmSync(path.join(app, 'Contents/MacOS', name), { force: true });
-  }
+  // Cargo's Windows-only notification helper is an inert stub on Mac; it is not shipped.
+  fs.rmSync(path.join(app, 'Contents/MacOS/TodoCueNotifier'), { force: true });
 }
 // Hardened runtime blocks Calendar and Reminders without this entitlement.
 sign(app, path.join(root, 'scripts/app.entitlements.plist'));

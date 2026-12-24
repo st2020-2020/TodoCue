@@ -29,8 +29,9 @@ export interface SeriesRow {
   project: string | null;
   priority: Priority;
   estimate_minutes: number | null;
-  rule_kind: "daily" | "weekly";
+  rule_kind: RecurrenceRule["kind"];
   weekdays: string | null;
+  rule_data: string | null;
   scheduled_time: string | null;
   reminder_time: string | null;
   timezone: string;
@@ -127,11 +128,17 @@ export function taskToRow(t: Task): TaskRow {
   };
 }
 
+/** A rule's own fields are JSON in `rule_data`; weekly ones have had the `weekdays` column since v1. */
+function ruleFromRow({ rule_kind: kind, weekdays, rule_data: data }: SeriesRow): RecurrenceRule {
+  if (kind === "weekly") return { kind, weekdays: JSON.parse(weekdays ?? "[]") as number[] };
+  return { ...(data ? (JSON.parse(data) as object) : {}), kind } as RecurrenceRule;
+}
+
+function ruleData({ kind, ...fields }: RecurrenceRule): string | null {
+  return kind === "weekly" || Object.keys(fields).length === 0 ? null : JSON.stringify(fields);
+}
+
 export function seriesFromRow(r: SeriesRow): Series {
-  const rule: RecurrenceRule =
-    r.rule_kind === "daily"
-      ? { kind: "daily" }
-      : { kind: "weekly", weekdays: JSON.parse(r.weekdays ?? "[]") as number[] };
   return {
     id: r.id,
     title: r.title,
@@ -139,7 +146,7 @@ export function seriesFromRow(r: SeriesRow): Series {
     project: r.project,
     priority: r.priority,
     estimateMinutes: r.estimate_minutes,
-    rule,
+    rule: ruleFromRow(r),
     scheduledTime: r.scheduled_time,
     reminderTime: r.reminder_time,
     timezone: r.timezone,
@@ -164,6 +171,7 @@ export function seriesToRow(s: Series): SeriesRow {
     estimate_minutes: s.estimateMinutes,
     rule_kind: s.rule.kind,
     weekdays: s.rule.kind === "weekly" ? JSON.stringify([...s.rule.weekdays].sort((a, b) => a - b)) : null,
+    rule_data: ruleData(s.rule),
     scheduled_time: s.scheduledTime,
     reminder_time: s.reminderTime,
     timezone: s.timezone,

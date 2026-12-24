@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { spawn, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createInterface } from 'node:readline';
-import { startRuntime, TodoCueClient } from '../packages/server/dist/index.js';
+import { startRuntime as startNode, TodoCueClient } from '../packages/server/dist/index.js';
 import { CreateTaskInput, UpdateTaskInput } from '../packages/shared/dist/index.js';
 import { MemoryNotifier } from '../packages/engine/dist/index.js';
 
@@ -22,8 +22,21 @@ let rt;
 let mcp;
 const abort = new AbortController();
 let stream;
+/** TODOCUE_SMOKE_RUNTIME=rust runs the same checks against the Rust runtime, command line and MCP server (crates/). */
+const rust = process.env.TODOCUE_SMOKE_RUNTIME === 'rust';
+const [program, entry] = rust ? [path.join(root, `crates/target/${process.env.TODOCUE_RUST_PROFILE ?? 'debug'}/todocue-cli${process.platform === 'win32' ? '.exe' : ''}`), []] : [process.execPath, [cliEntry]];
+async function startRuntime(options) {
+  if (!rust) return startNode(options);
+  const { startServer } = await import('../crates/todocue-server/test/launch.mjs');
+  const server = await startServer({ home: options.home });
+  const value = (args, flag) => args[args.indexOf(flag) + 1];
+  Object.defineProperty(options.notifier, 'delivered', { configurable: true, get: () => server.calls().filter(({ args }) => args[0] === 'deliver')
+    .map(({ args }) => ({ taskId: args.includes('--task-id') ? value(args, '--task-id') : undefined })) });
+  // It keeps its own time: nothing to nudge.
+  return { ...server, scheduler: { tick: async () => {} } };
+}
 async function cli(...args) {
-  const result = await run(process.execPath, [cliEntry, '--json', ...args], { env, timeout: 15_000, maxBuffer: 8 * 1024 * 1024 });
+  const result = await run(program, [...entry, '--json', ...args], { env, timeout: 15_000, maxBuffer: 8 * 1024 * 1024 });
   return JSON.parse(result.stdout);
 }
 async function until(predicate) {
@@ -51,7 +64,7 @@ try {
   assert.deepEqual(await fs.readFile(saved), png, 'download must not overwrite existing files');
   console.log('PASS CLI create with multiple attachments, download and overwrite protection');
 
-  mcp = spawn(process.execPath, [cliEntry, 'mcp'], { env, stdio: ['pipe', 'pipe', 'pipe'] });
+  mcp = spawn(program, [...entry, 'mcp'], { env, stdio: ['pipe', 'pipe', 'pipe'] });
   const waiting = new Map();
   let id = 0;
   const lines = createInterface({ input: mcp.stdout });
@@ -140,7 +153,7 @@ try {
   await client.updateTask(created.task.id, { reminderAt: new Date(Date.now() - 1000).toISOString() });
   await rt.scheduler.tick();
   await until(() => events.some((event) => event.type === 'reminder.fired' && event.related?.taskId === created.task.id));
-  assert(notifier.delivered.some((item) => item.taskId === created.task.id));
+  await until(() => notifier.delivered.some((item) => item.taskId === created.task.id));
   assert.equal(events.filter((event) => event.type === 'reminder.fired' && event.related?.taskId === created.task.id).length, 1);
   console.log('PASS scheduler → system notification sink + SSE Cue event');
 
@@ -167,7 +180,7 @@ try {
   assert.deepEqual((await client.export()).attachments, exported.attachments);
   assert.deepEqual((await cli('periodic', 'show', periodicMcp.id)).reminder, periodicPaused);
   assert.equal((await client.export()).periodicReminders.length, 2);
-  console.log('PASS persistent runtime restart, original-file removal and full export round-trip');
+  console.log(`PASS persistent runtime restart, original-file removal and full export round-trip${rust ? ' (Rust)' : ''}`);
 } finally {
   abort.abort(); if (stream) await stream;
   mcp?.stdin.end(); mcp?.kill();

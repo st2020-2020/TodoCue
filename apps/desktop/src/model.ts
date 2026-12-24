@@ -364,7 +364,7 @@ const MENU_PADDING = 14;
 export const MENU_MARGIN = 8;
 
 /** Height a menu will need, from its items, before it has been laid out. */
-export function estimateMenuHeight(items: ReadonlyArray<{ kind: "item" | "separator" }>): number {
+export function estimateMenuHeight(items: ReadonlyArray<{ kind: "item" | "separator" | "title" }>): number {
   return (
     MENU_PADDING +
     items.reduce((sum, item) => sum + (item.kind === "item" ? MENU_ITEM_HEIGHT : MENU_SEPARATOR_HEIGHT), 0)

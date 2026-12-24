@@ -24,7 +24,7 @@ function windowsConfig(mode) {
     bundle: {
       active: true,
       targets: ["nsis"],
-      resources: { "target/staged/runtime/": "runtime/", "target/staged/skills/": "skills/" },
+      resources: { "target/staged/skills/": "skills/", "target/staged/THIRD-PARTY-NOTICES.txt": "THIRD-PARTY-NOTICES.txt" },
       externalBin: ["target/staged/binaries/todocue-cli", "target/staged/binaries/todocue-runtime", "target/staged/binaries/TodoCueNotifier"],
       windows: {
         allowDowngrades: false,

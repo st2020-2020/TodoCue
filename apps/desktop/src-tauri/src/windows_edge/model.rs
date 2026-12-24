@@ -1,4 +1,8 @@
-use super::quick::{self, Draft, OptionButton};
+use super::{
+    postpone::{self, Moved, Plan, When},
+    quick::{self, Draft, OptionButton},
+    settled::{Outcome, Row, Settled, Undo},
+};
 use crate::notch_display::Placement;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -7,6 +11,12 @@ pub const HIDE_MS: u64 = 30 * 60 * 1000;
 const PREVIEW_MS: u64 = 5000;
 pub const ROW_LIMIT: usize = 5;
 pub const BAR_LENGTH: i32 = 64;
+/// The capsule with a time on it, lying and standing.
+pub const CUE_LENGTH: i32 = 124;
+const CUE_HEIGHT: i32 = 110;
+/// The capsule with the minutes of a focus session, lying and standing.
+const FOCUS_LENGTH: i32 = 104;
+const FOCUS_HEIGHT: i32 = 84;
 pub const BAR_THICKNESS: i32 = 32;
 pub const GAP: i32 = 8;
 pub const HEADER: i32 = 64;
@@ -21,6 +31,10 @@ pub const REMINDER_MS: u64 = 5000;
 pub const MAX_MINUTES: u32 = 43_200;
 pub const SUBMIT_START: i32 = WIDTH - 56;
 pub const COMPLETE_END: i32 = 48;
+/// The way back on what was just done, shown for a moment in place of the capsule.
+pub const RECEIPT_UNDO: [i32; 4] = [278, 26, 342, 58];
+/// Pause and stop, where the clock of a focus session is until the pointer comes to it.
+pub const FOCUS_CONTROLS: [[i32; 4]; 2] = [[264, 16, 298, 50], [306, 16, 340, 50]];
 pub const RESCHEDULE_START: i32 = WIDTH - 104;
 const DWELL_MS: u64 = 250;
 const LEAVE_MS: u64 = 280;
@@ -107,6 +121,7 @@ pub struct Task {
     pub due: Option<u64>,
     pub priority: quick::Priority,
     pub reminder_label: Option<String>,
+    pub plan: Plan,
 }
 
 impl Task {
@@ -117,8 +132,12 @@ impl Task {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Focus {
+    pub id: String,
+    pub version: u64,
     pub title: String,
     pub paused: bool,
+    /// How long it was set to, and what is left of that.
+    pub total: u64,
     pub seconds: u64,
     pub received: u64,
 }
@@ -130,6 +149,40 @@ impl Focus {
         } else {
             self.seconds
                 .saturating_sub(now_ms.saturating_sub(self.received) / 1000)
+        }
+    }
+}
+
+/// What the capsule says next to the number: when the next reminder is, or that one is waiting.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Cue {
+    #[default]
+    None,
+    /// The next reminder today, as a minute of the day.
+    Next(u16),
+    /// The last minute before it, in seconds.
+    Seconds(u16),
+    /// The latest reminder nobody has dealt with.
+    Waiting(u16),
+    /// What is left of a focus session: minutes, or seconds in its last one.
+    Focus { left: u16, seconds: bool, paused: bool },
+}
+
+impl Cue {
+    pub fn rows(self) -> usize {
+        match self {
+            Self::None => 0,
+            Self::Focus { .. } => 2,
+            _ => 1,
+        }
+    }
+
+    /// Hours and minutes, or minutes and seconds.
+    pub fn parts(self) -> Option<[u16; 2]> {
+        match self {
+            Self::None | Self::Focus { .. } => None,
+            Self::Next(minute) | Self::Waiting(minute) => Some([minute / 60, minute % 60]),
+            Self::Seconds(left) => Some([left / 60, left % 60]),
         }
     }
 }
@@ -149,6 +202,9 @@ pub struct Snapshot {
     overdue: bool,
     next_due: Option<u64>,
     next_reminder: Option<u64>,
+    /// The minute of the day of `next_reminder`, when that is today, and of the latest waiting one.
+    next_clock: Option<u16>,
+    waiting_clock: Option<u16>,
 }
 
 fn title(task: &Value, privacy: bool) -> String {
@@ -182,9 +238,13 @@ impl Snapshot {
             ..Self::default()
         };
         if let Some(focus) = state.get("focus").filter(|focus| !focus.is_null()) {
+            let seconds = focus["remainingSeconds"].as_u64()?;
             data.focus = Some(Focus {
+                id: focus["id"].as_str().unwrap_or_default().to_owned(),
+                version: focus["version"].as_u64().unwrap_or(0),
                 title: title(focus, privacy),
-                seconds: focus["remainingSeconds"].as_u64()?,
+                total: focus["durationSeconds"].as_u64().unwrap_or(0).max(seconds),
+                seconds,
                 paused: focus["paused"].as_bool()?,
                 received: now_ms,
             });
@@ -203,6 +263,7 @@ impl Snapshot {
                     overdue,
                     due,
                     priority: quick::Priority::read(&task["priority"]),
+                    plan: Plan::read(task, &data.timezone),
                     reminder_label: utc_ms(&task["reminderAt"])
                         .and_then(|at| quick::reminder_label(at, &data.date, &data.timezone)),
                 });
@@ -217,6 +278,10 @@ impl Snapshot {
                 .filter_map(|task| utc_ms(&task["reminderAt"]))
                 .filter(|time| *time > now_ms)
                 .min();
+            data.next_clock = data
+                .next_reminder
+                .and_then(|at| quick::minute_of_day(at, &data.date, &data.timezone))
+                .and_then(|(minute, today)| today.then_some(minute));
             if let Some(queue) = state["unhandled"]
                 .as_array()
                 .filter(|queue| !queue.is_empty())
@@ -243,6 +308,10 @@ impl Snapshot {
                         }
                     }
                 }
+                data.waiting_clock = data
+                    .fired()
+                    .and_then(|at| quick::minute_of_day(at, &data.date, &data.timezone))
+                    .map(|(minute, _)| minute);
             }
         }
         Some(data)
@@ -260,32 +329,94 @@ impl Snapshot {
         self.quiet || self.focus(now_ms).is_some_and(|focus| !focus.paused)
     }
 
-    pub fn progress(&self, now_ms: u64) -> Option<f32> {
+    /// Milliseconds to the next reminder, in its last minute.
+    pub fn remaining(&self, now_ms: u64) -> Option<u64> {
         if self.privacy || self.muted(now_ms) {
             return None;
         }
-        let remaining = self.next_reminder?.checked_sub(now_ms)?;
-        (remaining <= 60_000).then(|| 1. - remaining as f32 / 60_000.)
+        self.next_reminder?
+            .checked_sub(now_ms)
+            .filter(|remaining| *remaining <= 60_000)
     }
 
-    /// How near the next reminder is: 0 at half an hour or more, rising to 1 as it comes due, in
-    /// 30-second steps. The lens glows with it, so "soon" shows without opening the bar.
-    pub fn approach(&self, now_ms: u64) -> f32 {
-        const WINDOW: u64 = 30 * 60_000;
-        if self.privacy || self.muted(now_ms) {
-            return 0.;
+    pub fn progress(&self, now_ms: u64) -> Option<f32> {
+        self.remaining(now_ms)
+            .map(|remaining| 1. - remaining as f32 / 60_000.)
+    }
+
+    /// When the latest reminder nobody has dealt with fired.
+    fn fired(&self) -> Option<u64> {
+        self.unhandled
+            .iter()
+            .filter_map(|item| utc_ms(&Value::from(item.fire_at.as_str())))
+            .max()
+    }
+
+    /// Reminders nobody has dealt with: how long ago the latest one fired, and whether any is
+    /// urgent.
+    pub fn waiting(&self, now_ms: u64) -> Option<(u64, bool)> {
+        if self.privacy || self.quiet {
+            return None;
         }
-        match self.next_reminder.and_then(|at| at.checked_sub(now_ms)) {
-            Some(remaining) if remaining < WINDOW => {
-                let steps = (WINDOW - remaining) / 30_000;
-                steps as f32 / (WINDOW / 30_000) as f32
-            }
-            _ => 0.,
+        let fired = self.fired()?;
+        let urgent = self.unhandled.iter().any(|item| item.urgent);
+        Some((now_ms.saturating_sub(fired), urgent))
+    }
+
+    /// What is left of the hour before the next reminder today, like a hand on a clock face: 1 with
+    /// an hour or more to go. In steps of five seconds, so a still capsule is not drawn again.
+    pub fn hour(&self, now_ms: u64) -> Option<f32> {
+        const STEPS: u64 = 720;
+        self.next_clock?;
+        if self.privacy || self.muted(now_ms) {
+            return None;
+        }
+        let left = self.next_reminder?.checked_sub(now_ms)?;
+        Some((left * STEPS / 3_600_000).min(STEPS) as f32 / STEPS as f32)
+    }
+
+    /// How much of today is done; none on a day with nothing on it.
+    pub fn done(&self) -> Option<f32> {
+        let total = self.completed + self.count;
+        (total > 0 && self.loaded()).then(|| self.completed as f32 / total as f32)
+    }
+
+    pub fn cue(&self, now_ms: u64) -> Cue {
+        if self.waiting(now_ms).is_some() {
+            return self.waiting_clock.map_or(Cue::None, Cue::Waiting);
+        }
+        if let Some(left) = self.remaining(now_ms) {
+            return Cue::Seconds(left.div_ceil(1000) as u16);
+        }
+        if let Some(focus) = self.focus(now_ms) {
+            let left = focus.left(now_ms);
+            let seconds = left < 60;
+            let left = if seconds { left } else { left.div_ceil(60) };
+            return Cue::Focus { left: left.min(9999) as u16, seconds, paused: focus.paused };
+        }
+        match self.hour(now_ms) {
+            Some(_) => self.next_clock.map_or(Cue::None, Cue::Next),
+            None => Cue::None,
         }
     }
 
     pub fn focus(&self, now_ms: u64) -> Option<&Focus> {
         self.focus.as_ref().filter(|focus| focus.left(now_ms) > 0)
+    }
+
+    /// What is left of a focus session, in steps of five seconds until its last minute.
+    pub fn focusing(&self, now_ms: u64) -> Option<f32> {
+        let focus = self.focus(now_ms)?;
+        let left = focus.left(now_ms);
+        // The last minute has the whole ring to itself, as before a reminder.
+        let (left, whole) = if left > 60 { (left.div_ceil(5) * 5, focus.total) } else { (left, 60.min(focus.total)) };
+        Some((left as f32 / whole.max(1) as f32).min(1.))
+    }
+
+    /// A session that ran out by itself just now: its minutes and what it was for.
+    fn focused(&self, now_ms: u64) -> Option<(u64, String)> {
+        let focus = self.focus.as_ref()?;
+        (!focus.paused && focus.left(now_ms) <= 1).then(|| (focus.total / 60, focus.title.clone()))
     }
 }
 
@@ -377,20 +508,27 @@ pub enum Mode {
     Summary,
     Receipt,
     Celebration,
+    /// Something is held over it, to be let go.
+    Drop,
     Error,
 }
 
 impl Mode {
+    /// `rows` is how many tasks a list has, and for the capsule what it shows besides (`Cue::rows`).
     pub fn size(self, side: Placement, rows: usize) -> (i32, i32) {
         let horizontal = matches!(side, Placement::Top | Placement::Bottom);
         match self {
+            Self::Bar if horizontal && rows > 1 => (FOCUS_LENGTH, BAR_THICKNESS),
+            Self::Bar if rows > 1 => (BAR_THICKNESS, FOCUS_HEIGHT),
+            Self::Bar if horizontal && rows > 0 => (CUE_LENGTH, BAR_THICKNESS),
+            Self::Bar if rows > 0 => (BAR_THICKNESS, CUE_HEIGHT),
             Self::Bar if horizontal => (BAR_LENGTH, BAR_THICKNESS),
             Self::Bar => (BAR_THICKNESS, BAR_LENGTH),
             Self::List => (WIDTH, header_height(rows) + ROW * rows as i32 + FOOTER),
             Self::Compose => (WIDTH, quick::HEIGHT),
             Self::Summary => (WIDTH, SUMMARY_HEADER + FOOTER),
             Self::Receipt => (WIDTH, SUMMARY_HEADER),
-            Self::Celebration | Self::Error => (232, 52),
+            Self::Celebration | Self::Drop | Self::Error => (232, 52),
         }
     }
 
@@ -398,7 +536,7 @@ impl Mode {
         match self {
             Self::Bar => BAR_THICKNESS / 2,
             Self::List | Self::Compose | Self::Summary | Self::Receipt => 24,
-            Self::Celebration | Self::Error => 26,
+            Self::Celebration | Self::Drop | Self::Error => 26,
         }
     }
 }
@@ -409,7 +547,29 @@ pub struct Receipt {
     version: u64,
     pub title: String,
     pub minutes: Option<u32>,
+    /// Put off from its row, and until when.
+    pub moved: Option<Moved>,
     pub cleared: bool,
+    pub news: Option<News>,
+    pub undo: Option<Undo>,
+}
+
+/// Something that happened without a task being dealt with.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum News {
+    /// A focus session ran out: its minutes.
+    Focused(u64),
+    /// What was dropped on the capsule is in today's list.
+    Added,
+}
+
+/// What is held over the capsule.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Held {
+    Files(usize),
+    Link,
+    Text,
+    Lines,
 }
 
 #[derive(Default)]
@@ -419,8 +579,17 @@ pub struct Surface {
     pub reminder: Option<Reminder>,
     pub receipt: Option<Receipt>,
     pub started: u64,
+    /// When the user came back to a waiting reminder: it calls once, straight away.
+    pub recalled: u64,
     pub automatic: bool,
     pub invalid_minutes: bool,
+    /// The row that shows when its task can be put off to, instead of the task.
+    pub postponing: Option<(String, Vec<When>)>,
+    /// Rows dealt with since the list was opened.
+    pub settled: Vec<Settled>,
+    pub held: Option<Held>,
+    /// Why what was dropped could not be taken, in both languages.
+    pub refused: Option<(&'static str, &'static str)>,
     pub mode: Mode,
     pub editing: bool,
     pub menu_open: bool,
@@ -457,6 +626,12 @@ impl Surface {
         {
             return;
         }
+        // Read before a row was dealt with: another one is on its way.
+        if !next.privacy && self.settled.iter().any(|row| next.tasks.iter().any(|task| row.outdates(task))) {
+            return;
+        }
+        self.settled.retain(|row| !next.privacy && !next.tasks.iter().any(|task| row.returned(task)));
+        let focused = self.data.focused(now_ms).filter(|_| next.focus.is_none());
         let finished = self.data.date == next.date
             && self.data.count > 0
             && next.count == 0
@@ -466,6 +641,9 @@ impl Surface {
         }
         let hide_draft = self.mode == Mode::Compose && !self.data.privacy && next.privacy;
         self.data = next;
+        if self.postponing.as_ref().is_some_and(|(id, _)| !self.data.tasks.iter().any(|task| task.id == *id)) {
+            self.postponing = None;
+        }
         if self.hidden(now_ms) || hide_draft {
             self.collapse();
             return;
@@ -496,8 +674,10 @@ impl Surface {
         }
         if let Some(reminder) = reminder.filter(|_| fresh && self.mode != Mode::List) {
             self.present(reminder, true, now_ms);
+        } else if let Some((minutes, title)) = focused.filter(|_| self.mode == Mode::Bar) {
+            self.tell(News::Focused(minutes), title, None, now_ms, 3600);
         } else if finished && self.mode != Mode::Receipt {
-            self.flash(Mode::Celebration, now_ms + 1800);
+            self.flash(Mode::Celebration, now_ms, 1800);
         }
     }
 
@@ -510,8 +690,7 @@ impl Surface {
     }
 
     fn present(&mut self, reminder: Reminder, automatic: bool, now_ms: u64) {
-        self.flash(Mode::Summary, now_ms + REMINDER_MS);
-        self.started = now_ms;
+        self.flash(Mode::Summary, now_ms, REMINDER_MS);
         self.automatic = automatic;
         self.reminder = Some(reminder);
     }
@@ -559,6 +738,10 @@ impl Surface {
             .tasks
             .iter()
             .any(|item| item.id == id && item.version == version);
+        let row = (minutes.is_none() && self.mode == Mode::List)
+            .then(|| self.rows().iter().position(|row| matches!(row, Row::Open(task) if task.id == id)))
+            .flatten()
+            .and_then(|index| Some((index, self.data.tasks.iter().find(|item| item.id == id)?.clone())));
         let today = listed
             || self
                 .data
@@ -595,14 +778,126 @@ impl Surface {
         }
         let cleared =
             minutes.is_none() && self.data.count == 0 && (today || self.mode == Mode::Celebration);
-        self.flash(Mode::Receipt, now_ms + if cleared { 1800 } else { 1000 });
-        self.started = now_ms;
+        let undo = minutes.is_none().then(|| Undo::reopen(id, task));
+        if let (Some((index, row)), Some(undo), false) = (row, &undo, cleared) {
+            self.settled.push(Settled { task: row, index, outcome: Outcome::Done, since: now_ms, undo: undo.clone() });
+            return;
+        }
+        self.flash(Mode::Receipt, now_ms, if undo.is_some() { 3200 } else { 1400 });
         self.receipt = Some(Receipt {
             id: id.to_owned(),
             version,
             title: title(task, false),
             minutes,
+            moved: None,
             cleared,
+            news: None,
+            undo,
+        });
+    }
+
+    /// Say something that is not about dealing with a task.
+    pub fn tell(&mut self, news: News, title: String, undo: Option<Undo>, now_ms: u64, duration: u64) {
+        self.flash(Mode::Receipt, now_ms, duration);
+        self.receipt = Some(Receipt {
+            id: String::new(),
+            version: 0,
+            title,
+            minutes: None,
+            moved: None,
+            cleared: false,
+            news: Some(news),
+            undo,
+        });
+    }
+
+    /// Today's rows as they are shown: one that was dealt with keeps its place until the list closes,
+    /// so nothing moves under the pointer and there is a way back.
+    pub fn rows(&self) -> Vec<Row<'_>> {
+        let open = self.data.tasks.iter().filter(|task| !self.settled.iter().any(|row| row.task.id == task.id));
+        let mut rows: Vec<_> = open.map(Row::Open).collect();
+        let mut settled: Vec<_> = self.settled.iter().collect();
+        settled.sort_by_key(|row| row.index);
+        for row in settled {
+            rows.insert(row.index.min(rows.len()), Row::Settled(row));
+        }
+        rows.truncate(ROW_LIMIT);
+        rows
+    }
+
+    pub fn undo(&self, id: &str) -> Option<&Undo> {
+        let rows = self.settled.iter().map(|row| &row.undo);
+        rows.chain(self.receipt.iter().filter_map(|receipt| receipt.undo.as_ref())).find(|undo| undo.id == id)
+    }
+
+    /// The runtime took it back.
+    pub fn undone(&mut self, id: &str, task: &Value) {
+        let row = self.settled.iter().position(|row| row.task.id == id).map(|index| self.settled.remove(index));
+        if let Some(mut row) = row {
+            row.task.version = task["version"].as_u64().unwrap_or(row.task.version);
+            let gone = !self.data.tasks.iter().any(|task| task.id == id);
+            self.data.tasks.retain(|task| task.id != id);
+            // Its place among the open ones: rows still settled above it are not in this list.
+            let above = self.settled.iter().filter(|other| other.index < row.index).count();
+            self.data.tasks.insert((row.index - above).min(self.data.tasks.len()), row.task);
+            self.data.count += usize::from(gone);
+            self.data.completed = self.data.completed.saturating_sub(usize::from(row.outcome == Outcome::Done));
+        } else if self.mode == Mode::Receipt {
+            self.collapse();
+        }
+    }
+
+    /// Offer the moments a task can be put off to, in its row; the same press again takes them back.
+    pub fn offer(&mut self, id: String, now_ms: u64) {
+        let open = self.postponing.take().is_some_and(|(open, _)| open == id);
+        let zone = &self.data.timezone;
+        if let Some(task) = self.data.tasks.iter().find(|task| task.id == id && !open) {
+            self.postponing = Some((task.id.clone(), postpone::choices(now_ms, zone)));
+        }
+    }
+
+    /// The runtime has put a task off.
+    pub fn postponed(&mut self, id: &str, version: u64, moved: Moved, task: &Value, now_ms: u64) {
+        let visible = matches!(self.mode, Mode::Bar | Mode::List);
+        self.data.unhandled.retain(|item| item.id != id || item.version > version);
+        let place = self.rows().iter().position(|row| matches!(row, Row::Open(task) if task.id == id)).filter(|_| self.mode == Mode::List);
+        let mut row = None;
+        if let Some(index) = self.data.tasks.iter().position(|item| item.id == id && item.version == version) {
+            row = Some(self.data.tasks[index].clone());
+            if moved.leaves() {
+                self.data.tasks.remove(index);
+                self.data.count = self.data.count.saturating_sub(1);
+            } else {
+                let label = utc_ms(&task["reminderAt"])
+                    .and_then(|at| quick::reminder_label(at, &self.data.date, &self.data.timezone));
+                let item = &mut self.data.tasks[index];
+                item.version = task["version"].as_u64().unwrap_or(version);
+                item.reminder_label = label;
+                item.overdue = false;
+                item.due = utc_ms(&task["dueAt"]);
+            }
+        }
+        if !visible || self.data.privacy || self.hidden(now_ms) {
+            return;
+        }
+        self.postponing = None;
+        let undo = row.as_ref().map(|row| Undo::restore(id, task, &row.plan, now_ms));
+        if let (Some(index), Some(task), Some(undo)) = (place, row, undo.clone()) {
+            self.settled.push(Settled { task, index, outcome: Outcome::Moved(moved), since: now_ms, undo });
+            return;
+        }
+        // The ring is wound up for as long as it takes to come back, a full turn at most.
+        let minutes = moved.clock.and_then(|_| utc_ms(&task["scheduledAt"])).map_or(60, |at| (at.saturating_sub(now_ms) / 60_000) as u32);
+        self.flash(Mode::Receipt, now_ms, if undo.is_some() { 3200 } else { 1400 });
+        self.receipt = Some(Receipt {
+            id: id.to_owned(),
+            version,
+            title: title(task, false),
+            minutes: Some(minutes.max(1)),
+            moved: Some(moved),
+            cleared: false,
+            news: None,
+            undo,
         });
     }
 
@@ -611,16 +906,26 @@ impl Surface {
         self.invalid_minutes = false;
     }
 
-    pub fn flash(&mut self, mode: Mode, until: u64) {
+    pub fn flash(&mut self, mode: Mode, now_ms: u64, duration: u64) {
         self.collapse();
         self.mode = mode;
-        self.expires = until;
+        self.started = now_ms;
+        self.expires = now_ms + duration;
+    }
+
+    /// How much of its time a reminder has left before it folds away by itself; none once the
+    /// pointer has come to it.
+    pub fn life(&self, now_ms: u64) -> Option<f32> {
+        (self.mode == Mode::Summary && !self.engaged && !self.editing)
+            .then(|| self.expires.checked_sub(now_ms))
+            .flatten()
+            .map(|left| (left as f32 / REMINDER_MS as f32).min(1.))
     }
 
     pub fn preview(&mut self, now_ms: u64) {
         self.hidden_until = 0;
         if !self.hidden(now_ms) {
-            self.flash(Mode::List, now_ms + PREVIEW_MS);
+            self.flash(Mode::List, now_ms, PREVIEW_MS);
         }
     }
 
@@ -653,7 +958,8 @@ impl Surface {
     pub fn row_minutes(&self, now_ms: u64) -> [Option<u64>; ROW_LIMIT] {
         let mut minutes = [None; ROW_LIMIT];
         if self.mode == Mode::List {
-            for (slot, task) in minutes.iter_mut().zip(&self.data.tasks) {
+            for (slot, row) in minutes.iter_mut().zip(self.rows()) {
+                let Row::Open(task) = row else { continue };
                 *slot = if task.overdue_at(now_ms) {
                     Some(0)
                 } else {
@@ -679,6 +985,29 @@ impl Surface {
         self.summary_origin = None;
         self.engaged = false;
         self.dismissed_at = None;
+        self.postponing = None;
+        self.settled.clear();
+        self.held = None;
+        self.refused = None;
+    }
+
+    /// Something is held over the capsule, or no longer.
+    pub fn hold(&mut self, held: Option<Held>, now_ms: u64) {
+        match held {
+            // The system says so again several times a second for as long as it is there.
+            Some(_) if self.mode == Mode::Drop => self.expires = now_ms + 900,
+            Some(_) => {
+                self.flash(Mode::Drop, now_ms, 900);
+                self.held = held;
+            }
+            None if self.mode == Mode::Drop => self.collapse(),
+            None => {}
+        }
+    }
+
+    /// Whether something may be dropped on it now.
+    pub fn takes(&self, now_ms: u64) -> bool {
+        !self.hidden(now_ms) && !self.editing && !self.menu_open && matches!(self.mode, Mode::Bar | Mode::List | Mode::Drop | Mode::Celebration | Mode::Receipt)
     }
 
     pub fn hover_interval(&self, now_ms: u64) -> Option<u32> {
@@ -710,12 +1039,14 @@ impl Surface {
             self.dismissed_at = None;
         }
         if self.expires != 0 {
-            if self.mode == Mode::Summary {
+            // An undo under a resting pointer goes as it came; one the pointer went to waits.
+            let kept = self.mode == Mode::Receipt && self.receipt.as_ref().is_some_and(|receipt| receipt.undo.is_some());
+            if self.mode == Mode::Summary || kept {
                 let origin = *self.summary_origin.get_or_insert(pointer);
-                self.engaged |= over && (!self.automatic || pointer.moved(origin, tolerance));
+                self.engaged |= over && (!self.automatic && !kept || pointer.moved(origin, tolerance));
             }
             if now_ms >= self.expires {
-                if over && (self.mode == Mode::List || self.mode == Mode::Summary && self.engaged) {
+                if over && (self.mode == Mode::List || (self.mode == Mode::Summary || kept) && self.engaged) {
                     self.expires = 0;
                 } else {
                     let automatic = self.mode == Mode::Summary && self.automatic;
@@ -725,7 +1056,7 @@ impl Surface {
             }
             return;
         }
-        if matches!(self.mode, Mode::List | Mode::Summary) {
+        if matches!(self.mode, Mode::List | Mode::Summary | Mode::Receipt) {
             if over {
                 self.leave = None;
             } else if now_ms.saturating_sub(*self.leave.get_or_insert(now_ms)) >= LEAVE_MS {
@@ -759,33 +1090,68 @@ pub enum Action {
     Cancel,
     Open,
     Task(String),
+    /// Show when it can be put off to.
+    Postpone(String),
+    Move(String, u64, When),
+    /// Any other day: the panel has the calendar.
     Reschedule(String),
     Complete(String, u64),
     Snooze(String, u64, u32),
     Custom(String, u64),
     Submit,
     Drag,
+    /// Take back what was done to this task.
+    Undo(String),
+    /// Pause a running focus session or go on with a paused one, and end it.
+    FocusToggle,
+    FocusFinish,
 }
 
 impl Surface {
     pub fn hit(&self, point: Point) -> Action {
-        let header = header_height(self.data.tasks.len());
+        let rows = self.rows();
+        let header = header_height(rows.len());
         match self.mode {
             Mode::Bar => Action::Expand,
             Mode::Compose => quick::hit(point),
             Mode::Summary => self.summary_hit(point),
-            Mode::Receipt => Action::Ignore,
+            Mode::Receipt => {
+                let [left, top, right, bottom] = RECEIPT_UNDO;
+                match self.receipt.as_ref().and_then(|receipt| receipt.undo.as_ref()) {
+                    Some(undo) if (left..right).contains(&point.0) && (top..bottom).contains(&point.1) => Action::Undo(undo.id.clone()),
+                    Some(_) => Action::Collapse,
+                    None => Action::Ignore,
+                }
+            }
             Mode::List if point.1 < HEADER && point.0 < 174 && !self.data.unhandled.is_empty() => {
                 Action::Review
+            }
+            Mode::List if point.1 < header && self.data.focus.is_some() && self.data.unhandled.is_empty() => {
+                let over = |area: [i32; 4]| (area[0] - 3..area[2] + 3).contains(&point.0) && (area[1]..area[3]).contains(&point.1);
+                match FOCUS_CONTROLS.into_iter().position(over) {
+                    Some(0) => Action::FocusToggle,
+                    Some(_) => Action::FocusFinish,
+                    None => Action::Drag,
+                }
             }
             Mode::List if point.1 < header => Action::Drag,
             Mode::List => {
                 let row = ((point.1 - header) / ROW) as usize;
-                if let Some(task) = self.data.tasks.get(row) {
+                if let Some(Row::Settled(row)) = rows.get(row) {
+                    if point.0 >= RESCHEDULE_START { Action::Undo(row.undo.id.clone()) } else { Action::Ignore }
+                } else if let Some(Row::Open(task)) = rows.get(row) {
                     if point.0 < COMPLETE_END {
                         Action::Complete(task.id.clone(), task.version)
+                    } else if let Some((_, choices)) = self.postponing.as_ref().filter(|(id, _)| *id == task.id) {
+                        match postpone::chips(choices.len()).position(|[left, right]| (left..right).contains(&point.0)) {
+                            Some(index) => choices.get(index).map_or_else(
+                                || Action::Reschedule(task.id.clone()),
+                                |when| Action::Move(task.id.clone(), task.version, *when),
+                            ),
+                            None => Action::Ignore,
+                        }
                     } else if point.0 >= RESCHEDULE_START {
-                        Action::Reschedule(task.id.clone())
+                        Action::Postpone(task.id.clone())
                     } else {
                         Action::Task(task.id.clone())
                     }
@@ -871,17 +1237,25 @@ pub struct Grip {
 
 impl Grip {
     pub fn new(point: Point, bar: Bounds, side: Placement, scale: f64) -> Self {
-        let (width, height) = Mode::Bar.size(side, 0);
-        let compact = bar.width == px(width, scale) && bar.height == px(height, scale);
-        let center = if compact && bar.contains(point, 0) {
+        let capsule = [0, 1, 2].into_iter().any(|rows| {
+            let (width, height) = Mode::Bar.size(side, rows);
+            bar.width == px(width, scale) && bar.height == px(height, scale)
+        });
+        let center = if capsule && bar.contains(point, 0) {
             Point(bar.left + bar.width / 2, bar.top + bar.height / 2)
         } else {
             point
         };
+        // It is carried without its time, so the pointer must still be on what is left.
+        let (width, height) = Mode::Bar.size(side, 0);
+        let within = |shift: i32, size: i32| {
+            let half = f64::from(size) / 2.;
+            (f64::from(shift) / scale).clamp(-half, half)
+        };
         Self {
             side,
-            shift_x: f64::from(point.0 - center.0) / scale,
-            shift_y: f64::from(point.1 - center.1) / scale,
+            shift_x: within(point.0 - center.0, width),
+            shift_y: within(point.1 - center.1, height),
         }
     }
 
@@ -1034,4 +1408,4 @@ pub fn px(value: i32, scale: f64) -> i32 {
 
 #[cfg(test)]
 #[path = "tests.rs"]
-mod tests;
+pub(super) mod tests;

@@ -16,6 +16,7 @@ import {
   UndoOrderInput,
   CreateSeriesInput,
   CreateTaskInput,
+  DateString,
   ErrorCodes,
   ListRemindersQuery,
   ListTasksQuery,
@@ -30,10 +31,11 @@ import {
   ORIGIN_PATTERN,
 } from "@todocue/shared";
 import type { NotificationSink, Scheduler, TaskEngine } from "@todocue/engine";
-import { getFocusState, getReminderPolicy, isQuietTime } from "@todocue/engine";
+import { getFocusState, getReminderPolicy, isQuietTime, weekReview } from "@todocue/engine";
 import { registerChecklists } from "./checklists.js";
 import { registerFocus } from "./focus.js";
 import { registerInbox } from "./inbox.js";
+import { registerPhone } from "./phone.js";
 import { registerPlanner } from "./planner.js";
 import { registerProtection } from "./protection.js";
 import { registerReminderPolicy } from "./reminderPolicy.js";
@@ -224,6 +226,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   registerReminderPolicy(app, opts);
   registerFocus(app, opts);
   registerPlanner(app, opts);
+  registerPhone(app, opts);
   registerProtection(app, opts);
   registerWorkflow(app, opts);
   registerInbox(app, opts);
@@ -240,7 +243,10 @@ export function buildApp(opts: AppOptions): FastifyInstance {
       quiet,
       unhandled: privacy || quiet ? [] : engine.unhandledReminders(),
       focus: focus && {
+        id: focus.id,
+        version: focus.version,
         title: privacy ? "" : focus.title,
+        durationSeconds: focus.durationSeconds,
         remainingSeconds: focus.remainingSeconds,
         autoPause: focus.autoPause,
         paused: focus.paused,
@@ -302,6 +308,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   app.get(`${API_PREFIX}/today`, async () => engine.todayView());
   app.get(`${API_PREFIX}/next`, async () => engine.nextView());
   app.get(`${API_PREFIX}/projects`, async () => ({ projects: engine.projects() }));
+  app.get(`${API_PREFIX}/review`, async (req) => weekReview(engine, z.object({ date: DateString.optional() }).parse(req.query).date));
 
   app.post(`${API_PREFIX}/series`, async (req, reply) => {
     const res = engine.createSeries(parse(CreateSeriesInput, req.body), { origin: originOf(req) });

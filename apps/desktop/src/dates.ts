@@ -1,4 +1,4 @@
-import type { Task, UpdateTaskInput, Series } from "@todocue/shared";
+import { occursOn, type Task, type UpdateTaskInput, type Series } from "@todocue/shared";
 import type { UndoAction } from "./toast.js";
 import { DateTime, Info } from "luxon";
 
@@ -155,10 +155,22 @@ export function zoneLabel(timezone: string, language: string, at: Date = new Dat
     return timezone;
   }
 }
-/** "每日" / "每周 一、三" — weekly rules name their weekdays. */
+/** "每日" / "每周 一、三" / "每月 5 日" — the rule itself, without its time. */
 export function ruleLabel(rule: Series["rule"], language: string): string {
   const en = language === "en";
-  if (rule.kind === "daily") return en ? "Daily" : "每日";
+  switch (rule.kind) {
+    case "daily": return en ? "Daily" : "每日";
+    case "workday": return en ? "Workdays (China)" : "工作日";
+    case "interval": return en ? `Every ${rule.days} days` : `每 ${rule.days} 天`;
+    case "monthly":
+      if (rule.day === 31) return en ? "Last day of the month" : "每月最后一天";
+      return en ? `Monthly on day ${rule.day}` : `每月 ${rule.day} 日`;
+    case "yearly": {
+      const date = new Date(Date.UTC(2024, rule.month - 1, rule.day));
+      return en ? `Yearly on ${new Intl.DateTimeFormat("en", { timeZone: "UTC", month: "short", day: "numeric" }).format(date)}`
+        : `每年 ${rule.month} 月 ${rule.day} 日`;
+    }
+  }
   const names = en ? ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] : weekdayLabels(language, 1, false);
   const days = [...rule.weekdays].sort((a, b) => a - b).map((day) => names[day - 1]).filter(Boolean);
   return `${en ? "Weekly" : "每周"} ${days.join(en ? ", " : "、")}`;
@@ -260,13 +272,7 @@ export function ghostDates(
     day <= to && (!series.endDate || day <= series.endDate) && safety < 3660;
     safety++, day = shiftDate(day, 1)
   ) {
-    const weekday = new Date(`${day}T12:00:00Z`).getUTCDay() || 7;
-    if (
-      (series.rule.kind === "daily" ||
-        series.rule.weekdays.includes(weekday)) &&
-      !existing.has(`${series.id}:${day}`)
-    )
-      output.push(day);
+    if (occursOn(series.rule, series.startDate, day) && !existing.has(`${series.id}:${day}`)) output.push(day);
   }
   return output;
 }

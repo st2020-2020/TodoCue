@@ -70,7 +70,8 @@ impl Dib {
         }
     }
 
-    pub fn present(&self, hwnd: HWND, left: i32, top: i32) -> bool {
+    /// `opacity` scales the whole bitmap in the compositor, without touching its pixels.
+    pub fn present(&self, hwnd: HWND, left: i32, top: i32, opacity: f32) -> bool {
         let location = POINT { x: left, y: top };
         let size = SIZE {
             cx: self.width,
@@ -79,7 +80,7 @@ impl Dib {
         let blend = BLENDFUNCTION {
             BlendOp: AC_SRC_OVER as u8,
             BlendFlags: 0,
-            SourceConstantAlpha: 255,
+            SourceConstantAlpha: (255. * opacity.clamp(0., 1.)).round() as u8,
             AlphaFormat: AC_SRC_ALPHA as u8,
         };
         unsafe {
@@ -126,9 +127,9 @@ pub(super) struct Font {
 impl Font {
     pub(super) fn load(dc: HDC, face: Face, cjk: bool, height: i32) -> Option<Self> {
         let names: &[PCWSTR] = match (face, cjk) {
-            (Face::Digits, _) => &[w!("JetBrains Mono"), w!("Cascadia Mono"), w!("Consolas")],
+            (Face::Digits, _) => &[w!("Segoe UI Variable Text"), w!("Segoe UI")],
             (_, true) => &[w!("Microsoft YaHei UI"), w!("Microsoft YaHei")],
-            _ => &[w!("Inter"), w!("Segoe UI Variable Text"), w!("Segoe UI")],
+            _ => &[w!("Segoe UI Variable Text"), w!("Segoe UI")],
         };
         let weight = match face {
             Face::Text => 400,
@@ -187,13 +188,63 @@ impl Drop for Font {
     }
 }
 
+/// A line of text as coverage, so frames that only move or fade it do not draw it again.
+struct Line {
+    value: String,
+    form: (i32, i32, i32, Face, u32),
+    coverage: Vec<u16>,
+}
+
+/// Enough for everything on the largest panel, with room for the captions that tick.
+const LINES: usize = 48;
+
 #[derive(Default)]
 pub struct Type {
     mask: Option<Dib>,
     fonts: Vec<Font>,
+    lines: Vec<Line>,
 }
 
 impl Type {
+    /// How wide `value` is, in logical pixels.
+    pub fn width(&mut self, value: &str, size: i32, face: Face, scale: f32) -> f32 {
+        if self.mask.is_none() {
+            self.mask = Dib::new(2, 2);
+        }
+        let Some(dc) = self.mask.as_ref().map(|mask| mask.dc) else {
+            return 0.;
+        };
+        let height = (2. * size as f32 * scale).round() as i32;
+        let Some(font) = self.font(dc, value, face, height) else {
+            return 0.;
+        };
+        let text: Vec<u16> = value.encode_utf16().collect();
+        let mut extent = SIZE::default();
+        unsafe {
+            let old = SelectObject(dc, font.into());
+            let _ = GetTextExtentPoint32W(dc, &text, &mut extent);
+            SelectObject(dc, old);
+        }
+        extent.cx as f32 / (2. * scale)
+    }
+
+    fn font(&mut self, dc: HDC, value: &str, face: Face, height: i32) -> Option<HFONT> {
+        let cjk = value.chars().any(
+            |character| matches!(character, '\u{3000}'..='\u{9fff}' | '\u{ff00}'..='\u{ffef}'),
+        );
+        if let Some(font) = self
+            .fonts
+            .iter()
+            .find(|font| font.face == face && font.cjk == cjk && font.height == height)
+        {
+            return Some(font.handle);
+        }
+        let font = Font::load(dc, face, cjk, height)?;
+        let handle = font.handle;
+        self.fonts.push(font);
+        Some(handle)
+    }
+
     pub fn draw(
         &mut self,
         canvas: &mut Canvas,
@@ -216,6 +267,54 @@ impl Type {
         {
             return;
         }
+        let form = (width, height, size, face, align.0);
+        let known = self
+            .lines
+            .iter()
+            .position(|line| line.form == form && line.value == value);
+        let index = match known {
+            Some(index) => index,
+            None => {
+                let Some(coverage) = self.rasterize(form, value, canvas.scale, align) else {
+                    return;
+                };
+                if self.lines.len() >= LINES {
+                    self.lines.remove(0);
+                }
+                self.lines.push(Line {
+                    value: value.to_owned(),
+                    form,
+                    coverage,
+                });
+                self.lines.len() - 1
+            }
+        };
+        for (row, line) in self.lines[index]
+            .coverage
+            .chunks_exact(width as usize)
+            .enumerate()
+        {
+            for (column, amount) in line.iter().enumerate() {
+                if *amount > 0 {
+                    canvas.ink(
+                        left + column as i32,
+                        top + row as i32,
+                        color,
+                        f32::from(*amount) / 975.,
+                    );
+                }
+            }
+        }
+    }
+
+    /// Draw it at twice the size and average, which GDI's own smoothing cannot match.
+    fn rasterize(
+        &mut self,
+        (width, height, size, face, _): (i32, i32, i32, Face, u32),
+        value: &str,
+        scale: f32,
+        align: DRAW_TEXT_FORMAT,
+    ) -> Option<Vec<u16>> {
         let mask_width = 2 * width;
         let mask_height = 2 * height;
         if !self
@@ -228,26 +327,10 @@ impl Type {
                 mask_height.max(self.mask.as_ref().map_or(0, |dib| dib.height)),
             );
         }
-        let Some(mask) = &mut self.mask else { return };
-        let cjk = value.chars().any(
-            |character| matches!(character, '\u{3000}'..='\u{9fff}' | '\u{ff00}'..='\u{ffef}'),
-        );
-        let font_height = (2. * size as f32 * canvas.scale).round() as i32;
-        let handle = match self
-            .fonts
-            .iter()
-            .find(|font| font.face == face && font.cjk == cjk && font.height == font_height)
-        {
-            Some(font) => font.handle,
-            None => {
-                let Some(font) = Font::load(mask.dc, face, cjk, font_height) else {
-                    return;
-                };
-                let handle = font.handle;
-                self.fonts.push(font);
-                handle
-            }
-        };
+        let dc = self.mask.as_ref()?.dc;
+        let font_height = (2. * size as f32 * scale).round() as i32;
+        let handle = self.font(dc, value, face, font_height)?;
+        let mask = self.mask.as_mut()?;
         let mut text: Vec<u16> = value.encode_utf16().collect();
         let mut rect = RECT {
             right: mask_width,
@@ -270,18 +353,18 @@ impl Type {
             let _ = GdiFlush();
         }
         let pixels = mask.pixels();
-        for row in 0..height {
-            let start = 2 * row as usize * stride;
-            for column in 0..width {
-                let offset = start + 2 * column as usize;
+        let mut coverage = Vec::with_capacity((width * height) as usize);
+        for row in 0..height as usize {
+            let start = 2 * row * stride;
+            for column in 0..width as usize {
+                let offset = start + 2 * column;
                 let sum = (pixels[offset] & 255)
                     + (pixels[offset + 1] & 255)
                     + (pixels[offset + stride] & 255)
                     + (pixels[offset + stride + 1] & 255);
-                if sum > 0 {
-                    canvas.ink(left + column, top + row, color, sum as f32 / 975.);
-                }
+                coverage.push(sum as u16);
             }
         }
+        Some(coverage)
     }
 }

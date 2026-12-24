@@ -18,7 +18,7 @@ const tables = {
   series: 1, tasks: 1, reminders: 1, attachments: 2, periodic_reminders: 4, periodic_occurrences: 4,
   trash_tasks: 5, trash_reminders: 5, trash_attachments: 5, task_workflows: 5, trash_workflows: 5,
   task_checklists: 7, task_stats: 7, trash_task_checklists: 7, trash_task_stats: 7,
-  task_origins: 9, trash_task_origins: 9,
+  task_origins: 9, trash_task_origins: 9, task_deferrals: 10, trash_task_deferrals: 10,
 };
 
 function check(condition: unknown): asserts condition {
@@ -43,7 +43,7 @@ function checkSource(source: SqliteDatabase) {
 function copyRows(source: SqliteDatabase, db: SqliteDatabase, table: string, version: number): void {
   const columns = (db.pragma(`table_info(${table})`) as { name: string }[]).map(({ name }) => name);
   const select = columns.map((column) => {
-    if (column === "wait_data" || (column === "cue_emitted_at" && version < 2)) return "NULL";
+    if (column === "wait_data" || (column === "cue_emitted_at" && version < 2) || (column === "rule_data" && version < 10)) return "NULL";
     // Reminder delivery columns arrived in v8; older backups get their initial values.
     if (version < REMINDER_DELIVERY_SCHEMA && Object.hasOwn(REMINDER_DELIVERY_DEFAULTS, column)) return REMINDER_DELIVERY_DEFAULTS[column]!;
     return column;
@@ -160,7 +160,7 @@ export function restoreSnapshot(engine: TaskEngine, file: string, verifyUnchange
       for (const row of db.prepare("SELECT * FROM series").iterate() as Iterable<SeriesRow>) {
         Series.parse(seriesFromRow(row));
         assertTimezone(row.timezone);
-        check(row.version >= 1 && (row.rule_kind === "daily" || row.rule_kind === "weekly"));
+        check(row.version >= 1);
         assertDate(row.start_date, "startDate");
         if (row.end_date) assertDate(row.end_date, "endDate");
         if (row.generated_through) assertDate(row.generated_through, "generatedThrough");

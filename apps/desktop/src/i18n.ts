@@ -4,6 +4,8 @@
  */
 export const strings = {
   today: ["今天", "Today"],
+  letGo: ["不做了，任务已取消", "Let go; the task is cancelled"],
+  rethink: ["换个办法", "Rethink"],
   upcoming: ["即将到来", "Upcoming"],
   all: ["全部", "All"],
   next: ["下一步", "Next up"],
@@ -115,7 +117,7 @@ export const strings = {
 
   // Notch
   notchSnoozed: ["将在 10 分钟后提醒", "Reminder set for 10 minutes from now"],
-  rescheduledTomorrow: ["已改期到明天", "Rescheduled to tomorrow"],
+  rescheduledTomorrow: ["已推迟到明天", "Moved to tomorrow"],
   bandOffline: ["TodoCue 离线，打开快览", "TodoCue is offline. Open quick look."],
   openQuickLook: ["打开今天的快览", "Open today's quick look"],
   notchToday: ["今天", "Today"],
@@ -127,7 +129,7 @@ export const strings = {
   waitingForYou: ["待你回应", "Waiting for you"],
   remindInTen: ["10 分钟后提醒", "Remind in 10 minutes"],
   tomorrow: ["明天", "Tomorrow"],
-  moveToTomorrow: ["改期到明天", "Move to tomorrow"],
+  moveToTomorrow: ["推迟到明天", "Put off until tomorrow"],
   allClearToday: ["今天已清空", "All clear today"],
   nothingPlannedToday: ["今天还没有安排", "Nothing planned today"],
   notchEmptyHint: ["在下方记一件事，回车就加到今天。", "Add a task below, then press Enter."],
@@ -166,6 +168,8 @@ export const strings = {
     "暂时无法打开此页。请返回重试，或重新启动 TodoCue。",
     "Unable to open this page. Go back and try again or restart TodoCue.",
   ],
+  comingUp: ["接下来", "Up next"],
+  unplanned: ["已移出今天，在「全部」里能找到", "Off today. Find it in All."],
   listLayout: ["清单", "List"],
   timelineLayout: ["时间轴", "Timeline"],
   todayLayoutLabel: ["今天的显示方式", "Show today as"],
@@ -194,6 +198,7 @@ const pair = <A extends unknown[]>(zh: (...args: A) => string, en: (...args: A) 
 /** Copy with something put into it, as [Chinese, English] functions taking the same arguments. */
 export const templates = {
   completedTask: pair((title: string) => `已完成「${title}」`, (title) => `Completed “${title}”`),
+  putOffAgain: pair((message: string, times: number) => `${message}，第\u00a0${times}\u00a0次`, (message, times) => `${message} (${times} times now)`),
   deletedTask: pair((title: string) => `已删除「${title}」`, (title) => `Deleted “${title}”`),
   addedTask: pair((title: string) => `已添加「${title}」`, (title) => `Added “${title}”`),
   movedTo: pair((date: string) => `已改期到 ${date}`, (date) => `Moved to ${date}`),

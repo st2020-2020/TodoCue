@@ -52,6 +52,13 @@ export interface SchedulerOptions {
  * Drives reminder delivery and day rollover. All decisions are made from
  * persisted state so a restart never loses or duplicates reminders.
  */
+export interface ReminderSent {
+  payload: NotificationPayload;
+  urgent: boolean;
+  /** One per reminder and time: the same again means a retry. */
+  keys: string[];
+}
+
 export class Scheduler {
   private readonly engine: TaskEngine;
   private home?: string;
@@ -101,6 +108,13 @@ export class Scheduler {
     this.requeueWindowMs = opts.requeueWindowMs ?? 24 * 3_600_000;
     this.log = opts.log ?? (() => {});
     this.lastDate = this.engine.today();
+  }
+
+  private reminded: ((event: ReminderSent) => void) | null = null;
+
+  /** Told about each reminder as it goes out (not the extra notice before or after it), however the notifier fares. */
+  onReminder(listener: (event: ReminderSent) => void): void {
+    this.reminded = listener;
   }
 
   setReminderHome(home: string): void {
@@ -390,9 +404,14 @@ export class Scheduler {
       payload.taskVersion = task.version;
       payload.reminderId = reminder.id;
     }
+    const content = notificationContent(payload, policy.privacy);
+    if (primary) this.reminded?.({
+      payload: content, urgent: ready.some(({ task }) => task.priority === "high"),
+      keys: ready.map(({ reminder }) => `${reminder.id}@${reminder.fireAt}`),
+    });
     let channel: string;
     try {
-      channel = await this.notifier.deliver(notificationContent(payload, policy.privacy));
+      channel = await this.notifier.deliver(content);
     } catch (error) {
       const message = (error as Error).message;
       for (const { reminder } of ready) {

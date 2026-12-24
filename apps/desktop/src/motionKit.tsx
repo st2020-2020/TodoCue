@@ -1,3 +1,4 @@
+import { platform } from "./platform.js";
 import { forwardRef, useEffect, useRef, type ReactNode } from "react";
 import { motion, useIsPresent } from "motion/react";
 import { spring } from "./tokens.js";
@@ -90,7 +91,7 @@ export const HeaderSwap = forwardRef<HTMLDivElement, { children: ReactNode; redu
         aria-hidden={!present}
         initial={{ opacity: 0 }}
         animate={{ opacity: 1, transition: { duration: reduced ? 0.12 : 0.16, ease: "easeOut" } }}
-        exit={{ opacity: 0, transition: { duration: reduced ? 0.12 : 0.08, delay: reduced ? 0 : 0.04, ease: "easeIn" } }}
+        exit={{ opacity: 0, transition: platform === "windows" ? { duration: 0.06, ease: "easeOut" } : { duration: reduced ? 0.12 : 0.08, delay: reduced ? 0 : 0.04, ease: "easeIn" } }}
       >
         {children}
       </motion.div>

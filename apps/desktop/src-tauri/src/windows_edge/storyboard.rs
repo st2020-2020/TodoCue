@@ -2,7 +2,10 @@
 //! fixed clock. Optional frame output is consumed by scripts/edge-clips.mjs.
 use super::*;
 use crate::windows_edge::dib::{Face, Type};
+use crate::windows_edge::glow::{Cast, REACH};
+use crate::windows_edge::motion::{entrance, shake};
 use crate::windows_edge::raster::WHITE;
+use crate::windows_edge::{model::{Held, News, FOCUS_CONTROLS}, settled::Undo};
 use std::{fs, path::Path};
 use windows::Win32::Graphics::Gdi::DT_LEFT;
 
@@ -59,11 +62,24 @@ fn click(surface: &mut Surface, action: Action, now: u64) {
                 custom_minutes("17").unwrap(),
             )
         }
+        Action::Postpone(id) => return surface.offer(id, now),
+        Action::Undo(id) => {
+            let version = surface.undo(&id).unwrap().version + 1;
+            return surface.undone(&id, &json!({"id":id, "version":version, "status":"todo"}));
+        }
         other => other,
     };
     let change = TaskChange::prepare(action, surface, now).unwrap();
-    let reminder = surface.reminder.as_ref().unwrap();
-    let mut task = json!({"id":change.id, "title":reminder.title, "version": change.version+1, "status":"done"});
+    if let Some((fields, _)) = &change.moved {
+        let title = &surface.data.tasks.iter().find(|task| task.id == change.id).unwrap().title;
+        let mut task = json!({"id":change.id, "title":title, "version":change.version + 1, "status":"todo"});
+        task.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
+        assert!(change.accept(surface, &json!({"status":200, "body":{"task":task}}), now));
+        return;
+    }
+    let listed = surface.data.tasks.iter().find(|task| task.id == change.id).map(|task| &task.title);
+    let title = surface.reminder.as_ref().map(|reminder| &reminder.title).or(listed).unwrap();
+    let mut task = json!({"id":change.id, "title":title, "version": change.version+1, "status":"done"});
     if let Some(minutes) = change.minutes {
         task["status"] = json!("todo");
         task["reminderAt"] = json!(match minutes {
@@ -91,12 +107,12 @@ fn input_sample(canvas: &mut Canvas, tick: u64) {
         text,
         15,
         Face::Text,
-        0xf8f9fb,
+        WHITE,
         DT_LEFT,
     );
     let x = 22. + text.len() as f32 * 8.5;
     if tick < 3640 || tick >= 4000 {
-        canvas.line([x, y as f32 - 8., x, y as f32 + 8.], 1., 0xffe2d2, 1.);
+        canvas.line([x, y as f32 - 8., x, y as f32 + 8.], 1., WHITE, 1.);
     }
 }
 
@@ -111,7 +127,7 @@ fn save_frame(
     let editing = scene.surface.editing;
     let composing = (scene.surface.mode == Mode::Compose).then_some(&scene.surface.draft);
     let bitmap = renderer.render(frame, scene, true).unwrap();
-    let margin = px(MARGIN, frame.scale);
+    let margin = px(REACH, frame.scale);
     let width = bitmap.width + margin * 2;
     let height = bitmap.height + margin * 2;
     if let Some(draft) = composing {
@@ -139,14 +155,44 @@ fn save_frame(
         let (w, h) = (bitmap.width, bitmap.height);
         input_sample(&mut Canvas::new(bitmap.pixels(), w, h, frame.scale), tick);
     }
-    let mut shade = vec![0; (width * height) as usize];
-    Canvas::new(&mut shade, width, height, frame.scale).shadow(frame.shape.radius, margin);
-    let bytes: Vec<_> = shade
+    // The shadow window, then the light window over it, as the compositor stacks them.
+    let mut under = vec![0; (width * height) as usize];
+    let inset = px(MARGIN, frame.scale);
+    let (w, h) = (bitmap.width + inset * 2, bitmap.height + inset * 2);
+    let mut shade = vec![0; (w * h) as usize];
+    Canvas::new(&mut shade, w, h, frame.scale).shadow(frame.shape.radius, inset);
+    let offset = margin - inset;
+    for row in 0..h {
+        let start = ((row + offset) * width + offset) as usize;
+        let from = (row * w) as usize;
+        under[start..start + w as usize].copy_from_slice(&shade[from..from + w as usize]);
+    }
+    let scaled = |pixel: u32, amount: f32| {
+        [0, 8, 16, 24].into_iter().fold(0, |sum, shift| {
+            sum | (((pixel >> shift & 255) as f32 * amount).round() as u32) << shift
+        })
+    };
+    if frame.light.glow.visible() {
+        let cast = Cast::new(width, height, frame.shape, frame.light);
+        let mut glow = vec![0; (width * height) as usize];
+        cast.paint(&mut Canvas::new(&mut glow, width, height, frame.scale));
+        let alpha = cast.alpha(frame.light);
+        for (below, above) in under.iter_mut().zip(glow) {
+            let above = scaled(above, alpha);
+            *below = above + scaled(*below, 1. - (above >> 24) as f32 / 255.);
+        }
+    }
+    let bytes: Vec<_> = under
         .iter()
         .chain(bitmap.pixels().iter())
-        .flat_map(|pixel| pixel.to_le_bytes())
+        .flat_map(|pixel| scaled(*pixel, frame.presence).to_le_bytes())
         .collect();
     fs::write(folder.join(format!("{name}-{tick}.bgra")), bytes).unwrap();
+}
+
+/// What a clip went through; nothing when TODOCUE_EDGE_ONLY left it out.
+fn expect(stages: Vec<Mode>, wanted: &[Mode]) {
+    assert!(stages.is_empty() || stages == wanted, "{stages:?}");
 }
 
 // Coordinates are relative to the center of the top edge of the bar.
@@ -155,14 +201,25 @@ fn play(name: &str, duration: u64, path: &[Waypoint], clicks: &[u64]) -> Vec<Mod
     if let Some(dir) = &folder {
         fs::create_dir_all(dir).expect("create native clip output folder");
     }
+    // One clip at a time while working on it.
+    if folder.is_some() && std::env::var("TODOCUE_EDGE_ONLY").is_ok_and(|only| !only.split(',').any(|one| one == name)) {
+        return vec![];
+    }
     let grouped = name == "reminders";
-    let (board, state) = sample_board(grouped, matches!(name, "urgent" | "reminders"));
+    // The last seconds before a reminder, its arrival, and how it keeps calling afterwards.
+    let whole = matches!(name, "story" | "story-urgent");
+    let lead = if whole { 3600 } else { 600 };
+    let (mut board, state) = sample_board(grouped, matches!(name, "urgent" | "reminders" | "story-urgent"));
     let clock = name == "countdown";
+    if name == "cleared" {
+        board["today"]["items"].as_array_mut().unwrap().pop();
+    }
     let mut surface = Surface {
         data: Snapshot::read(&board, &super::super::state(), NOW - 60_000).unwrap(),
         ..Surface::default()
     };
-    if name == "hover" {
+    let quiet = matches!(name, "hover" | "postpone" | "undo");
+    if quiet {
         surface.data.next_reminder = None;
         surface.data.tasks[1].due = None;
     }
@@ -178,9 +235,11 @@ fn play(name: &str, duration: u64, path: &[Waypoint], clicks: &[u64]) -> Vec<Mod
         let now = if clock {
             NOW - 60_000 + (tick * 10).min(60_000)
         } else {
-            NOW + tick - 600
+            NOW + tick - lead
         };
-        if tick == 600 && !matches!(name, "hover" | "countdown") {
+        if tick == lead && name == "error" {
+            surface.flash(Mode::Error, now, 2200);
+        } else if tick == lead && !quiet && !clock {
             let data = Snapshot::read(&board, &state, now).unwrap();
             let mut cue = event();
             if !grouped {
@@ -202,6 +261,8 @@ fn play(name: &str, duration: u64, path: &[Waypoint], clicks: &[u64]) -> Vec<Mod
         }
         surface.hover(now, point, over, px(5, scale));
         let mode = surface.mode;
+        motion.touch(over && mode == Mode::Bar);
+        motion.tally(tick, Some(surface.data.count), true);
         if stages.last() != Some(&mode) {
             stages.push(mode);
         }
@@ -212,17 +273,21 @@ fn play(name: &str, duration: u64, path: &[Waypoint], clicks: &[u64]) -> Vec<Mod
             assert_eq!(mode, Mode::Bar);
         }
         motion.gather = surface.automatic && notice_moving(&surface, now);
-        let mut frame = sample_frame(&surface, Placement::Top, scale);
+        let mut frame = frame_at(&surface, Placement::Top, scale, now);
         (frame.shape, frame.opacity, frame.light) =
-            motion.step(tick, frame.shape, 0., true, mode == Mode::Bar);
+            motion.step(tick, frame.shape, true);
         frame.bounds.width = (frame.shape.width * scale as f32).round() as i32;
         frame.bounds.height = (frame.shape.height * scale as f32).round() as i32;
         frame.bounds.left = -frame.bounds.width / 2;
         frame.bounds.top = 0;
         frame.row_minutes = surface.row_minutes(now);
         frame.overdue = mode == Mode::List && surface.data.overdue(now);
-        frame.light.illuminate(&surface, now, false, true);
-        frame.title_opacity = title_opacity(&surface, now, false);
+        frame.choreograph(&mut motion, &surface, now, false, true);
+        if !quiet {
+            frame.presence = 1.;
+        }
+        let aside = shake(&surface, now, false);
+        let away = 28. * entrance(frame.presence);
         let hover = (matches!(mode, Mode::Summary | Mode::List) && frame.interactive(point))
             .then(|| surface.hit(frame.local(point)));
         if let Some(dir) = &folder {
@@ -248,7 +313,9 @@ fn play(name: &str, duration: u64, path: &[Waypoint], clicks: &[u64]) -> Vec<Mod
                 cursor.0,
                 cursor.1,
                 clicks.contains(&tick),
-                format!("{mode:?}")
+                format!("{mode:?}"),
+                (aside * scale as f32).round(),
+                (-away * scale as f32).round()
             ]));
         }
         last_hover = hover;
@@ -258,7 +325,7 @@ fn play(name: &str, duration: u64, path: &[Waypoint], clicks: &[u64]) -> Vec<Mod
         fs::write(
             dir.join(format!("{name}.json")),
             json!({
-                "scale":scale, "margin":px(MARGIN, scale), "fps":50, "frames":frames
+                "scale":scale, "margin":px(REACH, scale), "fps":50, "frames":frames
             })
             .to_string(),
         )
@@ -268,6 +335,16 @@ fn play(name: &str, duration: u64, path: &[Waypoint], clicks: &[u64]) -> Vec<Mod
         assert!(surface.data.unhandled.is_empty());
         assert_eq!(surface.data.count, if name == "complete" { 1 } else { 2 });
     }
+    if name == "cleared" {
+        assert_eq!(surface.data.count, 0);
+    }
+    if name == "postpone" {
+        assert_eq!((surface.data.count, surface.data.completed), (1, 0));
+    }
+    if name == "undo" {
+        assert_eq!((surface.data.count, surface.data.completed), (2, 0));
+        assert!(surface.settled.is_empty());
+    }
     if grouped {
         assert_eq!(surface.data.unhandled.len(), 1);
         assert_eq!(surface.data.count, 1);
@@ -276,9 +353,17 @@ fn play(name: &str, duration: u64, path: &[Waypoint], clicks: &[u64]) -> Vec<Mod
 }
 
 #[test]
+fn native_reminder_story_clips() {
+    use Mode::*;
+    for name in ["story", "story-urgent"] {
+        expect(play(name, 15000, &[], &[]), &[Bar, Summary, Bar]);
+    }
+}
+
+#[test]
 fn native_interaction_clips() {
     use Mode::*;
-    assert_eq!(
+    expect(
         play(
             "hover",
             6300,
@@ -304,16 +389,56 @@ fn native_interaction_clips() {
             ],
             &[4060]
         ),
-        [Bar, List, Bar, List, Bar]
+        &[Bar, List, Bar, List, Bar],
     );
-    assert_eq!(play("countdown", 6380, &[], &[]), [Bar]);
+    // Tick the first task by mistake, and take it back from the same row.
+    expect(
+        play(
+            "undo",
+            6200,
+            &[
+                (0, -120, 90),
+                (900, 6, 16),
+                (1500, 6, 16),
+                (2100, -151, 91),
+                (2600, -151, 91),
+                (3300, 128, 91),
+                (4000, 128, 91),
+                (4700, 230, 210),
+            ],
+            &[2300, 3700]
+        ),
+        &[Bar, List, Bar],
+    );
+    // Open the list, put the second task off until tomorrow, and see it go.
+    expect(
+        play(
+            "postpone",
+            6200,
+            &[
+                (0, -120, 90),
+                (900, 6, 16),
+                (1500, 6, 16),
+                (2100, 128, 146),
+                (2600, 128, 146),
+                (3100, -9, 146),
+                (3500, -9, 146),
+                (3900, -9, 146),
+                (4500, 160, 230),
+            ],
+            &[2300, 3600]
+        ),
+        &[Bar, List, Bar],
+    );
+    expect(play("countdown", 6380, &[], &[]), &[Bar]);
+    expect(play("error", 3400, &[], &[]), &[Bar, Error, Bar]);
     for name in ["arrival", "urgent"] {
-        assert_eq!(play(name, 2820, &[], &[]), [Bar, Summary]);
+        expect(play(name, 2820, &[], &[]), &[Bar, Summary]);
     }
-    assert_eq!(
+    expect(
         play(
             "reminders",
-            13600,
+            15400,
             &[
                 (0, 248, 170),
                 (9740, 248, 170),
@@ -327,12 +452,13 @@ fn native_interaction_clips() {
             ],
             &[10420, 11220, 12120]
         ),
-        [Bar, Summary, Bar, Summary, Receipt, Bar]
+        &[Bar, Summary, Bar, Summary, Receipt, Bar],
     );
     for (name, x) in [
         ("ten", -43),
         ("hour", 52),
         ("complete", -132),
+        ("cleared", -132),
         ("custom", 140),
     ] {
         let custom = name == "custom";
@@ -346,9 +472,9 @@ fn native_interaction_clips() {
             (end.max(2580) + 40, if custom { 148 } else { x }, 110),
             (end.max(2580) + 520, 234, 168),
         ];
-        assert_eq!(
-            play(name, end + 1780, &path, &clicks),
-            [Bar, Summary, Receipt, Bar]
+        expect(
+            play(name, end + 4400, &path, &clicks),
+            &[Bar, Summary, Receipt, Bar],
         );
     }
 }
@@ -442,7 +568,7 @@ fn native_quick_add_clip() {
             _ => {}
         }
         let hover = surface.hit(local);
-        let frame = sample_frame(&surface, Placement::Top, scale);
+        let frame = frame_at(&surface, Placement::Top, scale, now);
         if let Some(dir) = &dir {
             let key = (
                 surface.mode,
@@ -480,8 +606,92 @@ fn native_quick_add_clip() {
     if let Some(dir) = dir {
         fs::write(
             dir.join("quick.json"),
-            json!({"scale":scale,"margin":px(MARGIN,scale),"fps":50,"frames":frames}).to_string(),
+            json!({"scale":scale,"margin":px(REACH,scale),"fps":50,"frames":frames}).to_string(),
         )
         .unwrap();
+    }
+}
+
+// Every state that a clip does not pass through, one picture each, for looking at them side by side.
+#[test]
+fn native_state_sheet() {
+    let dir = std::env::var_os("TODOCUE_EDGE_CLIPS").map(std::path::PathBuf::from);
+    if let Some(dir) = &dir {
+        fs::create_dir_all(dir).unwrap();
+    }
+    let read = |focus: Value| {
+        let (board, _) = sample_board(false, false);
+        let mut state = super::super::state();
+        state["quiet"] = json!(focus["paused"] == false);
+        state["focus"] = focus;
+        Snapshot::read(&board, &state, NOW).unwrap()
+    };
+    let focus = |left: u64, paused: bool| json!({"id":"f","version":1,"title":"写方案初稿","durationSeconds":1500,"remainingSeconds":left,"autoPause":true,"paused":paused});
+    let bar = |data| Surface { data, ..Surface::default() };
+    let list = |data| Surface { data, mode: Mode::List, ..Surface::default() };
+    let center = |area: [i32; 4]| Point((area[0] + area[2]) / 2, (area[1] + area[3]) / 2);
+    let nowhere = Point(-1, -1);
+    let done = |mut surface: Surface| {
+        let (id, version) = (surface.data.tasks[0].id.clone(), surface.data.tasks[0].version);
+        surface.data.count = 3;
+        click(&mut surface, Action::Complete(id, version), NOW);
+        let (id, version) = (surface.data.tasks[0].id.clone(), surface.data.tasks[0].version);
+        click(&mut surface, Action::Move(id, version, crate::windows_edge::postpone::When::Tomorrow), NOW);
+        surface
+    };
+    let mut told = bar(read(Value::Null));
+    told.tell(News::Focused(25), "写方案初稿".into(), None, NOW, 3600);
+    let mut added = bar(read(Value::Null));
+    added.tell(News::Added, "看看 example.com".into(), Undo::discard(&json!({"id":"t_9","version":1})), NOW, 4000);
+    let mut ticked = bar(read(Value::Null));
+    ticked.data.unhandled = vec![];
+    ticked.data.count = 2;
+    click(&mut ticked, Action::Expand, NOW);
+    let mut held = bar(read(Value::Null));
+    held.hold(Some(Held::Files(3)), NOW);
+    let mut refused = bar(read(Value::Null));
+    refused.flash(Mode::Error, NOW, 2000);
+    refused.refused = Some(("单个文件不能超过 10 MB", "10 MB per file at most"));
+    let side = [Placement::Top, Placement::Right];
+    let shots: Vec<(Surface, Placement, Point)> = vec![
+        (bar(read(focus(1121, false))), side[0], nowhere),
+        (bar(read(focus(34, false))), side[0], nowhere),
+        (bar(read(focus(700, true))), side[0], nowhere),
+        (bar(read(focus(1121, false))), side[1], nowhere),
+        (bar(read(focus(700, true))), side[1], nowhere),
+        (list(read(focus(1121, false))), side[0], nowhere),
+        (list(read(focus(1121, false))), side[0], center(FOCUS_CONTROLS[0])),
+        (list(read(focus(700, true))), side[0], center(FOCUS_CONTROLS[1])),
+        (done(list(read(Value::Null))), side[0], Point(300, HEADER + 27)),
+        (told, side[0], nowhere),
+        (added, side[0], center(crate::windows_edge::model::RECEIPT_UNDO)),
+        (held, side[0], nowhere),
+        (refused, side[0], nowhere),
+        (ticked, side[0], nowhere),
+    ];
+    let now = NOW + 800;
+    let (mut renderer, mut frames) = (Renderer::default(), Vec::new());
+    for (index, (surface, side, point)) in shots.iter().enumerate() {
+        let tick = index as u64 * 20;
+        let mut frame = frame_at(surface, *side, 2., now);
+        let mut motion = Motion::default();
+        motion.tally(0, Some(surface.data.count), false);
+        frame.row_minutes = surface.row_minutes(now);
+        for pass in 0..60 {
+            let (_, _, light) = motion.step(pass * 16, frame.shape, true);
+            frame.light = light;
+            frame.choreograph(&mut motion, surface, now, false, true);
+        }
+        frame.presence = 1.;
+        let hover = (matches!(surface.mode, Mode::List | Mode::Receipt) && point.0 >= 0).then(|| surface.hit(*point));
+        let scene = Scene { surface, now, hover: hover.as_ref(), english: false, pending: None };
+        match &dir {
+            Some(dir) => save_frame(dir, "states", &mut renderer, frame, scene, tick),
+            None => assert!(renderer.render(frame, scene, true).is_some()),
+        }
+        frames.push(json!([tick, frame.bounds.width, frame.bounds.height, 0, 0, false, "", 0, 0]));
+    }
+    if let Some(dir) = dir {
+        fs::write(dir.join("states.json"), json!({"scale":2.,"margin":px(REACH, 2.),"fps":50,"frames":frames}).to_string()).unwrap();
     }
 }

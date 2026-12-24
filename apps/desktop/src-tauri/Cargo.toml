@@ -28,17 +28,12 @@ tauri-plugin-dialog = "2"
 base64 = "0.22"
 
 [target.'cfg(windows)'.dependencies]
+todocue-service = { path = "../../../crates/todocue-service" }
 jiff = "0.2"
 windows-registry = "0.6"
-windows = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Controls", "Win32_UI_Input_KeyboardAndMouse", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_System_Threading", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_SystemInformation", "Win32_System_LibraryLoader", "Win32_System_JobObjects", "Win32_System_WinRT", "Win32_System_Com", "Win32_UI_Shell", "Win32_Security", "UI_Notifications", "Data_Xml_Dom", "Win32_Globalization", "Win32_UI_Accessibility", "Win32_System_RemoteDesktop"] }
-
-[[bin]]
-name = "todocue-cli"
-path = "src/bin/cli.rs"
-
-[[bin]]
-name = "todocue-runtime"
-path = "src/bin/runtime-host.rs"
+# `#[implement]` writes paths into this one; the same version `windows` uses.
+windows-core = "0.61"
+windows = { version = "0.61", features = ["Win32_System_Ole", "Win32_System_SystemServices", "Win32_System_Com_StructuredStorage", "Win32_Media_Audio", "Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Controls", "Win32_UI_Input_KeyboardAndMouse", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_System_Threading", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_SystemInformation", "Win32_System_LibraryLoader", "Win32_System_WinRT", "Win32_System_Com", "Win32_UI_Shell", "Win32_Security", "UI_Notifications", "Data_Xml_Dom", "Win32_Globalization", "Win32_UI_Accessibility", "Win32_System_RemoteDesktop"] }
 
 [[bin]]
 name = "TodoCueNotifier"

@@ -9,6 +9,7 @@ on:
       - packages/client/**
       - packages/cli/**
       - packages/server/**
+      - crates/**
       - scripts/package-windows.mjs
       - scripts/windows-bundler.mjs
       - scripts/tests/windows-bundler.test.mjs
@@ -51,13 +52,16 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             apps/desktop/src-tauri/target
-          key: desktop-rust-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/desktop/src-tauri/Cargo.lock', 'apps/desktop/src-tauri/Cargo.toml') }}
+            crates/target
+          key: desktop-rust-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/desktop/src-tauri/Cargo.lock', 'apps/desktop/src-tauri/Cargo.toml', 'crates/Cargo.lock') }}
           restore-keys: desktop-rust-v2-${{ runner.os }}-${{ runner.arch }}-
       - run: npm ci --ignore-scripts
       - run: npm run desktop:build
       - run: npm run check
       - run: cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml
         id: rust-check
+      - name: Native runtime, command line and MCP against the TypeScript suites
+        run: npm run test:rust
       - name: Verify the native edge bar against the built runtime
         run: cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml --lib runtime_reminder_round_trip -- --ignored
       - run: npm run windows:preview
@@ -84,6 +88,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             apps/desktop/src-tauri/target
+            crates/target
           key: ${{ steps.rust-cache.outputs.cache-primary-key }}
   macos:
     name: macos (${{ matrix.arch }})
@@ -125,6 +130,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             apps/desktop/src-tauri/target
+            crates/target
           key: desktop-rust-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/desktop/src-tauri/Cargo.lock', 'apps/desktop/src-tauri/Cargo.toml', '.github/workflows/desktop-preview.yml') }}
           restore-keys: |
             desktop-rust-v3-${{ runner.os }}-${{ runner.arch }}-
@@ -186,4 +192,5 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             apps/desktop/src-tauri/target
+            crates/target
           key: ${{ steps.rust-cache.outputs.cache-primary-key }}

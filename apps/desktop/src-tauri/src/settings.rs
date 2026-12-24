@@ -32,6 +32,8 @@ pub(crate) struct Settings {
     pub(crate) autostart: bool,
     /// Being away from the computer counts as the break a habit reminder asks for.
     pub(crate) away_counts_as_break: bool,
+    /// `system`, `off` or one of ours (`sound.rs`); the notifier reads it from the file.
+    pub(crate) reminder_sound: String,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -51,6 +53,7 @@ impl Default for Settings {
             command_key: "k".into(),
             autostart: false,
             away_counts_as_break: true,
+            reminder_sound: "system".into(),
         }
     }
 }
@@ -89,6 +92,9 @@ impl Settings {
         {
             return Err("Invalid desktop settings".into());
         }
+        if !["system", "chime", "drop", "wood", "off"].contains(&self.reminder_sound.as_str()) {
+            self.reminder_sound = "system".into();
+        }
         self.width = self.width.clamp(300.0, 600.0);
         self.height = self.height.clamp(360.0, 10000.0);
         #[cfg(windows)]
@@ -111,6 +117,24 @@ pub(crate) fn settings_load(app: tauri::AppHandle, desktop: State<'_, Desktop>) 
     let mut settings = desktop.settings.lock().unwrap().clone();
     settings.autostart = app.autolaunch().is_enabled().unwrap_or(false);
     Some(settings)
+}
+/// Let the person hear a reminder sound before choosing it.
+#[tauri::command]
+pub(crate) fn play_sound(name: String) {
+    #[cfg(windows)]
+    std::thread::spawn(move || match name.as_str() {
+        "system" => unsafe {
+            use windows::Win32::Media::Audio::{PlaySoundW, SND_ALIAS, SND_SYNC};
+            let _ = PlaySoundW(windows::core::w!("Notification.Default"), None, SND_ALIAS | SND_SYNC);
+        },
+        name => {
+            if let Some(file) = sound::wave(name) {
+                sound::play(&file);
+            }
+        }
+    });
+    #[cfg(not(windows))]
+    let _ = name;
 }
 pub(crate) fn set_autostart(
     app: &tauri::AppHandle,

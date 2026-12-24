@@ -1,0 +1,26 @@
+[package]
+name = "todocue-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Runs the TodoCue core: the local HTTP API, reminders and notifications"
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "todocue-runtime"
+path = "src/main.rs"
+
+[dependencies]
+todocue-core = { path = "../todocue-core" }
+httparse = "1"
+serde_json = { version = "1", features = ["preserve_order"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-registry = "0.6"
+todocue-service = { path = "../todocue-service" }
+windows-sys = { version = "0.61", features = [
+  "Win32_Networking_WinHttp", "Win32_System_SystemInformation", "Win32_UI_Input_KeyboardAndMouse",
+] }

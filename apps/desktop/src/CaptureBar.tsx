@@ -5,6 +5,8 @@ import { captureClipboard, captureHide, captureResize, client, onCaptureShow } f
 import { captureChips, captureProblem, capturePayload, parseCapture, withoutChip } from "./captureParser.js";
 import { Icon } from "./icons.js";
 import { CaptureChips } from "./CaptureChips.js";
+import { platform } from "./platform.js";
+import { Tick } from "./Tick.js";
 import { useReducedMotion } from "./useReducedMotion.js";
 import { motionTokens } from "./tokens.js";
 
@@ -75,12 +77,12 @@ export function CaptureBar() {
     >
       <div className="capture-row">
         <span className="capture-mark" aria-hidden="true">
-          <AnimatePresence mode="popLayout" initial={false}>
+          {platform === "windows" ? <Tick /> : <AnimatePresence mode="popLayout" initial={false}>
             <motion.span key={state === "saved" ? "done" : "add"} initial={{ scale: reduced ? 1 : 0.5, opacity: 0 }}
               animate={{ scale: 1, opacity: 1 }} exit={{ scale: reduced ? 1 : 0.5, opacity: 0 }} transition={reduced ? { duration: 0.1 } : motionTokens.pop}>
               <Icon name={state === "saved" ? "check" : "plus"} size={18} />
             </motion.span>
-          </AnimatePresence>
+          </AnimatePresence>}
         </span>
         <input
           ref={input}

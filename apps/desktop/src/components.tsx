@@ -1,15 +1,26 @@
 import { useReducedMotion } from "./useReducedMotion.js";
-import { useEffect, useRef, useState, type ReactNode, type Ref } from "react";
+import { memo, useEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { AnimatePresence, animate, motion, useMotionValue, useMotionValueEvent } from "motion/react";
 import type { Task } from "@todocue/shared";
 import { motionTokens } from "./tokens.js";
-import { checkPress, pulse as pulseRing } from "./motionKit.js";
+import { pulse as pulseRing } from "./motionKit.js";
 import { Icon } from "./icons.js";
 import { clockTime, dateOf } from "./dates.js";
 import { priorityLabel, TaskMetadata } from "./metadata.js";
 import { menuTriggers, type MenuAnchor } from "./ContextMenu.js";
+import { platform } from "./platform.js";
+import { Tick } from "./Tick.js";
 
 export function Mark() {
+  // A task's ring, open where the cue sits, with the tick inside.
+  if (platform === "windows") return (
+    <svg className="mark" viewBox="0 0 32 32" aria-hidden="true">
+      <defs><linearGradient id="mark-tile" x1="0" y1="0" x2="1" y2="1"><stop stopColor="#3f7bff" /><stop offset="1" stopColor="#16b3c4" /></linearGradient></defs>
+      <rect width="32" height="32" rx="9" fill="url(#mark-tile)" />
+      <path d="M17.2 7.6a8.7 8.7 0 1 0 7.3 7.5M12 16.4l3.2 3.2 5-5.6" fill="none" stroke="#fff" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" />
+      <circle cx="23.3" cy="9" r="3" fill="#ffd15c" />
+    </svg>
+  );
   return (
     <svg viewBox="0 0 20 20" aria-hidden="true">
       <path
@@ -151,7 +162,18 @@ export function Gauge({
     </svg>
   );
 }
-export function TaskRow({
+/**
+ * One task. Rows are remembered: a row is drawn again only when something it shows has changed, so
+ * opening a page, saving or typing in the search field does not redraw every row on screen. The
+ * runtime raises a task's version with every change to it.
+ */
+export const TaskRow = memo(TaskRowView, (before, after) => {
+  const { task: old, ...rest } = before;
+  const { task, ...next } = after;
+  return old.id === task.id && old.version === task.version && old.status === task.status && old.updatedAt === task.updatedAt
+    && (Object.keys({ ...rest, ...next }) as (keyof typeof rest)[]).every((key) => rest[key] === next[key]);
+});
+function TaskRowView({
   ref,
   task,
   disabled,
@@ -167,7 +189,13 @@ export function TaskRow({
   today,
   trailingActions,
   onMenu,
+  day,
 }: {
+  /** The day whose heading the row stands under, so it need not repeat it. */
+  day?: string;
+  /** Only there to draw the row again: the interface language, and the minute for today's times. */
+  language?: string;
+  minute?: number;
   /** Opens the row's context menu (right-click, long-press, ContextMenu key, Shift+F10). */
   onMenu?: (task: Task, anchor: MenuAnchor) => void;
   /** Forwarded so AnimatePresence popLayout can lift a leaving row out of the flow. */
@@ -209,7 +237,7 @@ export function TaskRow({
     }
   }
   const time =
-    task.scheduledAt && dateOf(task.scheduledAt, task.timezone) === today
+    task.scheduledAt && dateOf(task.scheduledAt, task.timezone) === (day ?? today)
       ? clockTime(task.scheduledAt, task.timezone, document.documentElement.lang)
       : null;
   // Today's time that has gone by (the task is still open): the time steps back, the row stays.
@@ -227,7 +255,8 @@ export function TaskRow({
       // neighbours close ranks (critically damped, so the list never wobbles).
       initial={{ opacity: 0, y: reduced ? 0 : -6 }}
       animate={{ opacity: 1, y: 0 }}
-      exit={{ opacity: 0, scale: reduced ? 1 : 0.94 }}
+      // On Windows a card that leaves is gone before the next one takes its place.
+      exit={platform === "windows" ? { opacity: 0, transition: { duration: 0.09, ease: "easeOut" } } : { opacity: 0, scale: reduced ? 1 : 0.94 }}
       style={{ originX: 0 }}
       // While a row is being dragged the others yield on a short 0.2s curve (Theme.dragShift).
       transition={reduced ? { duration: 0.12 } : document.body.dataset.dragging === "true"
@@ -257,73 +286,32 @@ export function TaskRow({
           </svg>
         </button>
       )}
-      <motion.button
+      <button
         className="check"
         aria-label={`${document.documentElement.lang === "en" ? (task.status === "done" ? "Reopen" : "Complete") : task.status === "done" ? "重新打开" : "完成"} ${task.title}`}
         disabled={disabled || completing || completingExternal}
         onClick={() => void finish()}
-        animate={{
-          scale:
-            (completing || completingExternal) && !reduced
-              ? checkPress.values
-              : 1,
-        }}
-        whileHover={
-          reduced || completing || completingExternal || task.status === "done"
-            ? undefined
-            : { scale: 1.06, transition: motionTokens.snap }
-        }
-        transition={reduced ? { duration: 0.12 } : { duration: checkPress.duration, times: checkPress.times, ease: ["easeOut", "easeOut", "easeInOut"] }}
       >
-        <motion.i
-          className="check-fill"
-          aria-hidden="true"
-          initial={false}
-          animate={{
-            scale: completing || completingExternal || task.status === "done" ? 1 : 0.2,
-            opacity: completing || completingExternal || task.status === "done" ? 1 : 0,
-          }}
-          transition={reduced ? { duration: 0.12 } : motionTokens.pop}
-        />
+        {platform === "windows" ? <Tick /> : <>
+        <i className="check-fill" aria-hidden="true" />
         <svg viewBox="0 0 20 20">
-          <motion.path
+          <path
+            className="check-mark"
+            pathLength={1}
             d="M5 10l3.5 3.5L15 6"
             fill="none"
             stroke="currentColor"
             strokeWidth="2"
             strokeLinecap="round"
             strokeLinejoin="round"
-            initial={{ pathLength: 0, opacity: 0 }}
-            animate={{
-              pathLength:
-                completing || completingExternal || task.status === "done"
-                  ? 1
-                  : 0,
-              opacity:
-                completing || completingExternal || task.status === "done"
-                  ? 1
-                  : 0,
-            }}
-            transition={{
-              duration: reduced ? 0 : 0.22,
-              delay: reduced ? 0 : 0.06,
-              ease: "easeOut",
-              opacity: {
-                duration: 0.01,
-                delay:
-                  completing || completingExternal || task.status === "done"
-                    ? reduced
-                      ? 0
-                      : 0.06
-                    : 0,
-              },
-            }}
           />
-        </svg>
-      </motion.button>
+        </svg></>}
+      </button>
       <button className="task-text" onClick={() => onOpen(task)}>
         {task.priority !== "none" && <span className="sr-only">{priorityLabel(task.priority, document.documentElement.lang)} </span>}
-        <span className="task-title" title={task.title}>{task.title}</span>
+        <span className="task-title" title={task.title}>
+          {task.title}
+        </span>
         <TaskMetadata
           task={task}
           language={document.documentElement.lang}
@@ -332,6 +320,7 @@ export function TaskRow({
           compactToday={compactToday}
           markPriority={markPriority}
           omitTodayTime
+          day={day}
         />
       </button>
       {trailingActions ? (
@@ -339,7 +328,9 @@ export function TaskRow({
           <span className="task-time">{time}</span>
           <div className="task-row-actions">{trailingActions}</div>
         </div>
-      ) : time && <span className={`task-time ${passed ? "passed" : ""}`}>{time}</span>}
+      ) : time && <span className={`task-time ${passed ? "passed" : ""}`}>
+        {platform === "windows" && task.reminderAt === task.scheduledAt && <Icon name="bell" size={12} />}{time}
+      </span>}
     </motion.div>
   );
 }

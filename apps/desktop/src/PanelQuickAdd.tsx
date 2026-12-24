@@ -5,7 +5,7 @@ import { captureChips, captureProblem, capturePayload, isSmartCapture, parseCapt
 import { dayLabel } from "./dates.js";
 import { phrases, translate } from "./i18n.js";
 import { Icon } from "./icons.js";
-import { platform } from "./platform.js";
+import { chord, platform } from "./platform.js";
 import { isCompositionKey, QuickAddRequest } from "./quickAdd.js";
 import { motionTokens } from "./tokens.js";
 import { CaptureChips } from "./CaptureChips.js";
@@ -206,6 +206,7 @@ export function PanelQuickAdd({
           }
           disabled={!online}
         />
+        {windowsHome && !text && !focused && <kbd aria-hidden="true">{chord("N")}</kbd>}
         {(platform === "windows" || !text.trim()) && (
           <button
             className="icon-button"

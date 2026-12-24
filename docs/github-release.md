@@ -2,13 +2,15 @@
 
 v0.6.0 起，`.github/workflows/release-macos.yml` 的 `Release desktop (Mac and Windows)` 发布 React/Tauri 共享客户端。旧 SwiftUI 页面保留参考与回退，Mac 通知辅助程序继续复用 Swift。
 
+> **本仓库独立发布。** `st2020-2020/TodoCue` 源自 `NanmiCoder/TodoCue`，从 v0.11.0 起自行维护版本，应用内更新只读取本仓库的 Release。仓库没有配置苹果签名 Secrets 时，流水线跳过 Mac 构建，只发布四份 Windows 安装包和 `SHA256SUMS`；五项 Secrets 只配了一部分会直接报错。下文 v0.10.3 及以前的记录属于上游仓库。
+
 ## 正式版本
 
 1. 在 `codex/` 分支完成实现、回归、`release-notes/vX.Y.Z.md` 和文档；使用 `npm run release -- X.Y.Z --dry` / `npm run release -- X.Y.Z` 同步全部版本。脚本创建 release commit 与本地 annotated tag，不自动 push。仅推分支并创建 PR；测试修复后若本地 tag 尚未推送，应先让 tag 指向最终待发布提交，不能移动已公开标签。
 2. 通过 PR 质量门禁，以及 `gh workflow run release-macos.yml --ref <分支>` 正式打包预检。手动运行不会公开 Release。验收与边界写在交接/QA，不把 CI 等同于完整 GUI 硬件验收。
 3. 合并 main，确认合并后质量检查通过，使用与版本一致的 `vX.Y.Z` annotated tag 指向已合并提交，再 push 该 tag。
-4. tag 流水线验证版本、锁文件、说明与五项 Mac Secrets，构建六个独立安装包。任何架构或安装回归失败，publish 都跳过。
-5. 验证六份旁置校验和，生成完整 SHA256SUMS；先上传到 draft，再公开并设 Latest。脚本再次验证六包完整和哈希，拒绝覆盖已公开 Release。失败上传保留 draft，允许重跑补齐。
+4. tag 流水线验证版本、锁文件和说明，构建四份 Windows 安装包；五项 Mac Secrets 齐全时再构建两份 Mac 包。任何一项构建或安装回归失败，publish 都跳过。
+5. 验证每一份旁置校验和，生成完整 SHA256SUMS；先上传到 draft，再公开并设 Latest。脚本再次验证安装包齐全和哈希，拒绝覆盖已公开 Release。失败上传保留 draft，允许重跑补齐。
 
 ## 后续发布的六份安装包与门禁
 
@@ -28,7 +30,7 @@ Mac 包由 `npm run desktop:macos -- --release` 构建，路径 `apps/desktop/bu
 
 Windows 使用 `npm run windows:build -- --release`，为当前架构生成两种当前用户 NSIS 安装包及各自的 `.sha256`。两者内置相同的 Node、SQLite 和通知助手。精简在线包在缺少 WebView2 时联网下载运行时；完整离线包自带 WebView2 安装程序。非发布构建可用 `npm run windows:build -- --online-only` 或 `npm run windows:build -- --offline-only`。CI 先安装在线包，再用离线包覆盖重装。不能用 x64 外壳或模拟运行代替 ARM64 原生 Node/SQLite SQL 检查。
 
-Windows 包没有 Authenticode 签名，版本说明必须写明。工作台仅在用户点击时查询官方 GitHub 正式版元数据，不自动下载或执行。安装前核对可信发布页的 `SHA256SUMS`，退出应用并备份完整数据目录。安装器禁止直接降级；如需回退，先另存新版数据，再卸载新版、恢复升级前的数据副本并安装旧版。不要用旧程序直接打开迁移过的数据库。
+Windows 包没有 Authenticode 签名，版本说明必须写明。应用仅在用户点击时查询本仓库的正式版；下载和安装也要用户各点一次，下载后与 `SHA256SUMS` 核对一致才会运行。资产名称和 `SHA256SUMS` 是应用内更新的约定，不能改名。安装前核对可信发布页的 `SHA256SUMS`，退出应用并备份完整数据目录。安装器禁止直接降级；如需回退，先另存新版数据，再卸载新版、恢复升级前的数据副本并安装旧版。不要用旧程序直接打开迁移过的数据库。
 
 Mac 安装冒烟 `scripts/smoke-macos-install.mjs` 仅允许可弃用的 GitHub macOS runner，禁止在开发用户运行；Windows 冒烟同样仅用于可弃用用户。两者自建中文/空格数据目录，不操作个人生产数据库。Mac 检查打包副本 bootstrap、CLI 所属目录、附件、幂等、后台重启、非默认端口、卸载保留数据。
 
@@ -40,7 +42,7 @@ Repository Secrets：`MACOS_CERTIFICATE`（Developer ID Application 含私钥 p1
 
 ## 失败与回退
 
-检查失败只修复/重跑失败项；Apple 处理中或超时要保留提交 ID 与日志，不能跳过公证。已公开版本不可覆盖，新增修复使用新版本。UI 仍未接入自动更新，用户下载替换 App / 运行安装器即可。
+检查失败只修复/重跑失败项；Apple 处理中或超时要保留提交 ID 与日志，不能跳过公证。已公开版本不可覆盖，新增修复使用新版本。Windows 可以在应用内更新，Mac 需要下载后替换 App。
 
 共享客户端与 v0.5.x 数据格式兼容。Mac 需要先退出旧客户端再打开新客户端；回退前也先退出共享客户端。更换 App 保留数据及 Apple 同步关联；新版尚未提供 Apple 同步、硬件刘海和全部偏好导入，见[版本说明](../release-notes/v0.6.0.md)。没有 Windows 硬件时继续 CI 构建与安装回归，硬件 GUI / DPI / 通知点击等项必须保留未验收。
 

@@ -22,6 +22,17 @@ test("Windows releases require both installers, previews can select either one",
   assert.throws(() => windowsInstallerPlan("0.10.3", "ia32"), /architecture/);
 });
 
+test("the desktop crate builds no program that would be installed over the native runtime or command", () => {
+  const manifest = fs.readFileSync(path.join(import.meta.dirname, "../../apps/desktop/src-tauri/Cargo.toml"), "utf8");
+  assert.deepEqual([...manifest.matchAll(/\[\[bin\]\]\r?\nname = "([^"]+)"/g)].map(match => match[1]), ["TodoCueNotifier"]);
+});
+
+test("the Skill and the READMEs name the folder a per-user NSIS installation really uses", () => {
+  for (const file of ["README.md", "README.zh-CN.md", "skills/todocue/SKILL.md", "skills/todocue/references/windows.md"]) {
+    assert.doesNotMatch(fs.readFileSync(path.join(import.meta.dirname, "../..", file), "utf8"), /Programs[\\/]TodoCue/, file);
+  }
+});
+
 function installerFixture(context, payloads, args = []) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "todocue-installer-"));
   context.after(() => fs.rmSync(root, { recursive: true, force: true }));

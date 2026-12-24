@@ -5,13 +5,21 @@ use crate::*;
 
 pub(crate) const TRAY_ID: &str = "main";
 
-/// The tray / menu-bar image: a black template on macOS (the system tints it), the signal orange
-/// elsewhere so it reads on light and dark taskbars.
+/// The tray / menu-bar image: a black template on macOS (the system tints it), the app's own mark
+/// elsewhere, in the size the taskbar shows.
 pub(crate) fn tray_image() -> tauri::image::Image<'static> {
     if cfg!(target_os = "macos") {
         tauri::image::Image::new_owned(tray_icon::mark_rgba(36, tray_icon::TEMPLATE_BLACK), 36, 36)
     } else {
-        tauri::image::Image::new_owned(tray_icon::mark_rgba(64, tray_icon::ORANGE), 64, 64)
+        #[cfg(windows)]
+        let wanted = unsafe {
+            use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSMICON};
+            GetSystemMetrics(SM_CXSMICON).max(16) as u32
+        };
+        #[cfg(not(windows))]
+        let wanted = 32;
+        let (size, pixels) = tray_icon::tile(wanted);
+        tauri::image::Image::new_owned(pixels.to_vec(), size, size)
     }
 }
 

@@ -3,14 +3,16 @@ import { useIsPresent } from "motion/react";
 import type { Reminder, Series, Task } from "@todocue/shared";
 import { invoke } from "@tauri-apps/api/core";
 import { client, native } from "./bridge.js";
+import { Tick } from "./Tick.js";
 import { Icon, type IconName } from "./icons.js";
-import { dateOf, dayLabel, rescheduleUndo, ruleLabel, shiftDate, taskOverdue, zoneLabel } from "./dates.js";
-import { RescheduleDialog } from "./RescheduleDialog.js";
+import { below, type MenuAnchor } from "./ContextMenu.js";
+import { dateOf, dayLabel, ruleLabel, taskOverdue, zoneLabel } from "./dates.js";
 import { SnoozeDialog } from "./SnoozeDialog.js";
 import { currentReminder } from "./snooze.js";
 import { isAgentOrigin, noteLinks, originLabel, splitPrompt } from "./activityLog.js";
 import { describeError, isVersionConflict } from "./errors.js";
 import type { NotifyInput } from "./toast.js";
+import { isStuck } from "./postpone.js";
 import { taskCommands } from "./taskCommands.js";
 import { estimateLabel, priorityLabel, timeLabel } from "./metadata.js";
 import { AttachmentGallery, AttachmentPreview, type FilePreview } from "./Attachments.js";
@@ -30,6 +32,8 @@ export function Detail({
   onUpdated,
   onDeleted,
   onRequestDelete,
+  onPostpone,
+  onRethink,
   onChanged,
   onError,
   onNotify,
@@ -49,6 +53,10 @@ export function Detail({
   onDeleted: () => void;
   /** Deleting is confirmed by the panel, which also confirms it from the row menu. */
   onRequestDelete: (task: Task) => void;
+  /** Offer the moments it can be put off to, next to what was pressed. */
+  onPostpone: (task: Task, anchor: MenuAnchor) => void;
+  /** Another way with a task that keeps being put off. */
+  onRethink?: (task: Task) => void;
   onChanged: () => Promise<void>;
   onError: (error: string) => void;
   onNotify: (input: NotifyInput) => void;
@@ -67,7 +75,6 @@ export function Detail({
   const text = (chinese: string, english: string) => (zh ? chinese : english);
   const [working, setWorking] = useState(false);
   const [confirm, setConfirm] = useState<"stop" | null>(null);
-  const [rescheduling, setRescheduling] = useState<Task | null>(null);
   const [snoozing, setSnoozing] = useState<Task | null>(null);
   const [series, setSeries] = useState<Series | null>(null);
   const [reminders, setReminders] = useState<Reminder[]>([]);
@@ -162,7 +169,7 @@ export function Detail({
           <span
             className={`detail-status ${overdue ? "overdue" : task.status === "done" ? "accent" : "muted"}`}
           >
-            <Icon name={task.status === "done" ? "check" : "clock"} size={12} />
+            {!windows && <Icon name={task.status === "done" ? "check" : "clock"} size={12} />}
             {overdue ? text("已逾期", "Overdue") : text(
               {
                 todo: "待办",
@@ -197,13 +204,17 @@ export function Detail({
               {text(`由 ${originLabel(task.origin, language)} 添加 · ${instant(task.createdAt)}`, `Added by ${originLabel(task.origin, language)} · ${instant(task.createdAt)}`)}
             </p>
           )}
+          {isStuck(task) && onRethink && (
+            <p className="detail-stuck"><Icon name="tomorrow" size={13} />{text(`已经推迟 ${task.deferrals} 次`, `Put off ${task.deferrals} times`)}
+              <button type="button" disabled={disabled} onClick={() => onRethink(task)}>{text("换个办法", "Rethink")}</button></p>
+          )}
           {task.notes && <p>{task.notes}</p>}
         </div>
         {(task.status === "todo" || onTools) && (
           <div className="detail-shortcuts">
             {task.status === "todo" && (
-              <button className="pill secondary" disabled={disabled} onClick={() => setRescheduling(task)}>
-                <Icon name="calendar" size={14} />{text("改期", "Reschedule")}
+              <button className="pill secondary" disabled={disabled} aria-haspopup="menu" onClick={(event) => onPostpone(task, below(event))}>
+                <Icon name="calendar" size={14} />{text("推迟", "Put off")}
               </button>
             )}
             {onTools && (
@@ -338,15 +349,6 @@ export function Detail({
                   >
                     <Icon name="sparkle" size={13} /> {text("交给 AI 拆成步骤", "Break into steps with AI")}
                   </button>
-                  <button
-                    disabled={disabled}
-                    onClick={event => {
-                      event.currentTarget.closest("details")?.removeAttribute("open");
-                      setRescheduling(task);
-                    }}
-                  >
-                    {text("改期到明天", "Move to tomorrow")}
-                  </button>
                   {task.seriesId && (
                     <button
                       disabled={disabled}
@@ -397,12 +399,12 @@ export function Detail({
                 )
           }
         >
-          <span className="orange-disc">
+          {windows ? task.status === "todo" && <Tick /> : <span className="orange-disc">
             <Icon name={task.status === "todo" ? "check" : "repeat"} />
-          </span>
+          </span>}
           {text(
-            task.status === "todo" ? "标记完成" : "重新打开",
-            task.status === "todo" ? "Mark complete" : "Reopen",
+            task.status === "todo" ? (windows ? "完成" : "标记完成") : "重新打开",
+            task.status === "todo" ? (windows ? "Done" : "Mark complete") : "Reopen",
           )}
         </button>
       </footer>
@@ -416,21 +418,6 @@ export function Detail({
               false,
               ({ task: updated }: { task: Task }) => onNotify({
                 message: `${text("提醒已延后至", "Snoozed until")} ${instant(updated.reminderAt)}`,
-              }),
-            );
-          }} />
-      )}
-      {rescheduling && (
-        <RescheduleDialog tasks={[rescheduling]} date={shiftDate(today, 1)} language={language}
-          disabled={disabled} onCancel={() => setRescheduling(null)}
-          onConfirm={(date, mode) => {
-            setRescheduling(null);
-            return act(
-              () => taskCommands.reschedule(rescheduling, date, mode),
-              false,
-              (result: { task: Task }) => onNotify({
-                message: `${text("已改期至", "Moved to")} ${dayLabel(date, language, today)}`,
-                undo: rescheduleUndo(rescheduling, result.task),
               }),
             );
           }} />

@@ -40,6 +40,7 @@ swift test --package-path apps/macos                      # TodoCueKit + TodoCue
 swift test --package-path apps/macos --filter ReschedulingTests
 scripts/build-macos.sh [--debug]   # ad-hoc signed SwiftUI TodoCue.app + TodoCueNotifier.app → apps/macos/build/
 
+npm run test:rust      # the TypeScript suites, CLI and MCP against the native Windows runtime in crates/ (needs npm run build)
 npm run check          # build + typecheck + test + test:release + test:smoke + release:check — the gate CI runs
 npm run check:macos    # check + swift test
 ```
@@ -75,6 +76,7 @@ notifier helper ◄────────────────────�
 | `packages/server` | `app.ts` (routes, token auth, `Idempotency-Key`, SSE `/v1/events` with `Last-Event-ID` replay), `runtime.ts` (single-instance check, writes `connection.json`), `client.ts` (typed client for CLI + MCP, `fromHome()`), `config.ts` (all `~/.todocue` paths and permissions). |
 | `packages/client` | Portable typed `TodoCueClient` that takes an injected `transport`; used by the desktop frontend (no Node/fs dependency). |
 | `packages/cli` | commander CLI: task commands, `serve`, `service *`, `install`, `bootstrap`, `doctor`, `export`, `mcp`. `bootstrap.ts` + `launchagent.ts` (macOS) and `windows-service.ts` + `windows-integration.ts` (Windows scheduled task, CLI/PATH, uninstall) install the background runtime and `todocue` wrapper on first app launch. |
+| `crates/` | The native runtime, CLI and MCP server **the Windows installer ships** (macOS ships the TypeScript ones): same API, database and data directory. A rule, command or MCP tool changes in both; `npm run test:rust` finds differences. See `crates/README.md`. |
 | `apps/desktop` | The shipped client: `src/` React UI, `src-tauri/` Rust host. See below. |
 | `apps/macos` | Legacy SwiftUI client (see top): `TodoCueKit`, `TodoCue`, `TodoCueNotifier`, plus `AppleSyncKit` and the `TodoCueAppleSync` helper that the desktop app bundles in `Contents/Helpers`. SwiftPM only, no third-party deps. |
 | `skills/todocue` | The distributed Agent Skill — its CLI flag/behaviour descriptions must stay true to `packages/cli`. |
@@ -89,12 +91,16 @@ helper's exact JSON contract, and Swift decoding tests are written against these
   `dueDate` xor `dueAt`; offset-free local ISO is interpreted in the request timezone (luxon).
 - **Ordering**: `today` reasons are `overdue|due_today|scheduled_today|carried_over`; `next` groups are
   `overdue → due_today → scheduled_reached → unscheduled`. Clients render this order; they never invent one.
-- **Series**: daily/weekly, instances pre-generated 30 days ahead and tracked by `generatedThrough`;
+- **Series**: daily, weekly, monthly, yearly, every N days, workday (`packages/shared/src/recurrence.ts`, `crates/todocue-core/src/recurrence.rs`;
+  mainland China's holiday table is `packages/shared/src/holidays.json`, to be extended each November); instances pre-generated 30 days ahead,
+  the next one always, and tracked by `generatedThrough`;
   a `(series_id, occurrence_date)` unique index prevents duplicates. Editing a rule = stop + create new.
 - **Reminders**: at most one per task, kept in sync with `task.reminderAt` inside the same transaction;
   completing/cancelling/skipping invalidates a pending reminder; undoing completion never re-fires a past one.
 - **Concurrency**: mutating calls take `expectedVersion` → `VERSION_CONFLICT`; writes may carry
   `Idempotency-Key` (stored 24h; same key + different body → `IDEMPOTENCY_MISMATCH`).
+- **Phone reminders** (`phone.ts` / `phone.rs`) are the only thing that sends task text off the computer: off by default, and the push
+  address never leaves `phone.json` whole (not in logs, exports, backups or responses).
 - **Security posture**: listen on 127.0.0.1 only; `~/.todocue` is 0700, `token`/`connection.json` 0600.
 - Schema changes are append-only migrations in `db.ts`; the existing `migrations` array is history, not
   something to rewrite.
@@ -126,8 +132,9 @@ helper's exact JSON contract, and Swift decoding tests are written against these
   glass/Spaces/click monitors, Windows virtual-desktop/activation), `notch_geometry.rs` / `panel_geometry.rs` /
   `panel_fade.rs` (pure logic kept testable), `export.rs`, `host_tray.rs`, `macos_home.rs` / `windows_home.rs` (data-directory
   selection and per-directory routing), `apple_sync.rs` (starts and restarts the macOS `TodoCueAppleSync` helper, relays
-  `apple_sync_command` as JSON lines on its stdin and its status as `apple-sync:status`), and `bin/` (`cli` and `notifier` helpers; `runtime-host` is the Windows
-  background-process supervisor). Keep logic that can be tested without a window in the pure
+  `apple_sync_command` as JSON lines on its stdin and its status as `apple-sync:status`), and `bin/notifier.rs` (Windows toasts). The Windows runtime
+  and command are separate programs from `crates/`; do not add a `[[bin]]` with one of their names here, the bundler
+  would install it over them. Keep logic that can be tested without a window in the pure
   modules; every platform-specific call needs a `#[cfg(target_os)]` branch and Linux must still compile.
 - **Platform differences go through `src/platform.ts`** (`platform`, `isPrimaryModifier`, `isSubmitChord`,
   `formatShortcut`). macOS shortcuts accept **⌘ only** (Ctrl+N/F/Z mean other things in text fields); Windows
@@ -139,9 +146,13 @@ helper's exact JSON contract, and Swift decoding tests are written against these
 - **Feedback and undo go through one toast slot** (`toast.ts` / `useToasts.ts`: errors auto-dismiss, undo covers
   complete / reorder / reschedule). Esc closes layers in a fixed order (context menu → header menu → delete/move
   confirmation → back → clear search → hide panel); add new layers into that chain.
+- Smoothness on Windows has three load-bearing pieces (`docs/qa/windows-resident.md`, 流畅度): the edge bar's `pacer.rs`
+  (never drive its frames with `SetTimer`), `TaskWindow` watching `.list-scroll`, and `platform::BROWSER_ARGS`. To measure the
+  panel run a copy of `todocue-desktop.exe` alone in a folder: beside its resources it registers a scheduled task and PATH.
 - Motion values come from `tokens.ts` and `motionKit.tsx` (SwiftUI `spring(response, dampingFraction)` converted
-  to stiffness/damping); every animation must also honour `useReducedMotion`. The design language is "Dial":
-  `docs/design/dial.md`.
+  to stiffness/damping); every animation must also honour `useReducedMotion`. The design language is "Dial"
+  (`docs/design/dial.md`); on Windows the panel and edge bar use "流光" (`docs/design/flow.md`, `windows.css`, `windowsTools.css`): plain
+  class selectors only, translucent cards without `backdrop-filter`, every title on one x, one colour per meaning.
 - UI copy: the panel and notch (`Panel*.tsx`, `Notch*.tsx`) take every string from `i18n.ts` (`translate` for
   plain keys, `phrases` for templates), and `test/i18n.test.ts` pins each key's wording in both languages; other
   modules still carry inline `language === "en" ? … : …` pairs. User task content is never translated.
@@ -155,13 +166,15 @@ with English in `TodoCueKit/Translations.swift`; `LocalizationTests` guards the 
 ## Versioning and release
 
 `package.json`, `package-lock.json`, every `packages/*/package.json` (including their `@todocue/*` pins),
-`apps/desktop/package.json`, `apps/desktop/src-tauri/{tauri.conf.json,Cargo.toml,Cargo.lock}` and
+`apps/desktop/package.json`, `apps/desktop/src-tauri/{tauri.conf.json,Cargo.toml,Cargo.lock}`, `crates/{Cargo.toml,Cargo.lock}` and
 `RUNTIME_VERSION` in `packages/shared/src/index.ts` must all match — `npm run release:check` enforces this, so
 never bump a version by hand. Use `npm run release -- patch|minor|major|x.y.z [--dry]`, which requires a non-empty
 `release-notes/vX.Y.Z.md` to already exist, then commits `release: vX.Y.Z` and tags. Pushing a `vX.Y.Z` tag runs
 `.github/workflows/release-macos.yml` (named "Release desktop (Mac and Windows)"): it builds and verifies four
 installers (Mac ARM64/Intel with Developer ID signing + notarization, Windows x64/ARM64 NSIS, unsigned) and only
-publishes the Release when all four and `SHA256SUMS` exist. `quality.yml` runs `npm run check` plus Swift jobs on
+publishes the Release when all of them and `SHA256SUMS` exist. This repository (`st2020-2020/TodoCue`) is maintained independently
+of `NanmiCoder/TodoCue`: the in-app updater (`updates.rs`) reads releases here only, and without Apple signing secrets the workflow
+skips macOS and publishes the Windows installers alone. `quality.yml` runs `npm run check` plus Swift jobs on
 PRs; `desktop-preview.yml` is manual/PR build validation; `republish-macos.yml` re-publishes a verified release.
 
 ## Conventions

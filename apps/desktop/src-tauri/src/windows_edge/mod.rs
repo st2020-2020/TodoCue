@@ -1,24 +1,32 @@
 mod actions;
 mod dib;
+mod drop;
 mod editor;
+mod glow;
 mod menu;
 mod model;
 mod motion;
+mod pacer;
 mod paint;
+mod postpone;
 mod quick;
 mod raster;
+mod settled;
 mod window;
 
 use crate::{
-    notch_display::Selection, platform, route_target, settings_save, Desktop, Request, Runtime,
+    notch_display::{Placement, Selection},
+    platform, route_target, settings_save, Desktop, Request, Runtime,
     Settings, Target,
 };
 use actions::{custom_minutes, TaskChange};
-use model::{px, Action, Bounds, Dock, Grip, Mode, Point, Reminder, Snapshot, Surface};
+use drop::Dropped;
+use model::{px, Action, Bounds, Cue, Dock, Grip, Held, Mode, News, Point, Reminder, Snapshot, Surface};
 use motion::{Landing, Motion, Shape};
 use paint::{Frame, Scene};
 use quick::{Alert, Draft, OptionButton, Problem};
-use serde_json::Value;
+use serde_json::{json, Value};
+use settled::Undo;
 use std::{
     cell::RefCell,
     sync::Arc,
@@ -28,7 +36,7 @@ use tauri::{AppHandle, Manager};
 use tauri_plugin_autostart::ManagerExt;
 use window::{Popup, Screen};
 use windows::Win32::{
-    Foundation::HWND, Graphics::Gdi::HMONITOR, System::SystemInformation::GetTickCount64,
+    Foundation::HWND, Graphics::Gdi::HMONITOR,
     UI::WindowsAndMessaging::*,
 };
 
@@ -132,6 +140,50 @@ pub(super) fn configure(app: &AppHandle, settings: &Settings) {
     });
 }
 
+/// What the system reports while something is dragged over the capsule. It comes on the window's own
+/// thread, from inside its message loop.
+struct Tray(AppHandle);
+
+impl drop::Receiver for Tray {
+    fn over(&self, held: Option<Held>) -> bool {
+        let taken = EDGE.with(|slot| {
+            let mut stored = slot.try_borrow_mut().ok()?;
+            let edge = stored.as_mut()?;
+            let now = now_ms();
+            let taken = edge.pending.is_none() && edge.press.is_none() && edge.surface.takes(now) && edge.surface.data.loaded();
+            let was = edge.surface.mode;
+            edge.surface.hold(held.filter(|_| taken), now);
+            if was != edge.surface.mode {
+                edge.refresh(now, true);
+            }
+            Some(taken)
+        });
+        taken.unwrap_or(false)
+    }
+    fn dropped(&self, what: Dropped) {
+        if let (Held::Lines, Dropped::Text(text)) = (what.held(), &what) {
+            self.over(None);
+            route_target(&self.0, Target::Capture(text.clone()));
+            return;
+        }
+        let app = self.0.clone();
+        change(&self.0, move |edge, _| {
+            edge.pending = Some(Pending::Drop);
+            let (today, english) = (edge.surface.data.date.clone(), edge.settings.language == "en");
+            tauri::async_runtime::spawn(async move {
+                let request = tauri::async_runtime::spawn_blocking(move || what.request(&today, english)).await;
+                let request = request.unwrap_or(Err(("操作失败，请重试", "Failed. Try again.")));
+                let answer = match request {
+                    Ok(request) => Ok(app.state::<Arc<Runtime>>().inner().clone().request(request).await.unwrap_or(Value::Null)),
+                    Err(refused) => Err(refused),
+                };
+                change(&app, move |edge, now| edge.added(answer, now));
+                app.state::<Desktop>().resident.tray_refresh.notify_one();
+            });
+        });
+    }
+}
+
 impl Dock {
     fn configured(settings: &Settings) -> Self {
         Self {
@@ -215,7 +267,7 @@ impl Effect {
                 if let Err(error) = settings_save(app.clone(), desktop, next) {
                     eprintln!("Could not dock floating bar: {error}");
                     change(&app, |edge, now| {
-                        edge.surface.flash(Mode::Error, now + 2200)
+                        edge.surface.flash(Mode::Error, now, 2200)
                     });
                 }
             }
@@ -232,10 +284,19 @@ impl Effect {
                             Some(Pending::Task(change)) => {
                                 change.accept(&mut edge.surface, &response, now)
                             }
+                            Some(Pending::Undo(undo)) => {
+                                let taken = response["status"] == 200;
+                                if taken {
+                                    edge.surface.undone(&undo.id, &response["body"]["task"]);
+                                }
+                                taken
+                            }
+                            // The runtime says itself what became of the session.
+                            Some(Pending::Focus) => response["status"] == 200,
                             _ => false,
                         };
                         if !success && !edge.surface.hidden(now) {
-                            edge.surface.flash(Mode::Error, now + 2200);
+                            edge.surface.flash(Mode::Error, now, 2200);
                         }
                     });
                     app.state::<Desktop>().resident.tray_refresh.notify_one();
@@ -248,6 +309,9 @@ impl Effect {
 enum Pending {
     Add,
     Task(TaskChange),
+    Undo(Undo),
+    Focus,
+    Drop,
 }
 
 struct Edge {
@@ -292,13 +356,29 @@ impl Edge {
         }
     }
 
+    /// The answer to something dropped on the capsule.
+    fn added(&mut self, answer: Result<Value, drop::Refusal>, now: u64) {
+        self.pending = None;
+        if self.surface.hidden(now) {
+            return;
+        }
+        let task = answer.as_ref().ok().filter(|response| response["status"] == 201).map(|response| &response["body"]["task"]);
+        if let Some(task) = task {
+            let title = if self.surface.data.privacy { "" } else { task["title"].as_str().unwrap_or_default() };
+            self.surface.tell(News::Added, title.to_owned(), Undo::discard(task), now, 4200);
+        } else {
+            self.surface.flash(Mode::Error, now, 2600);
+            self.surface.refused = answer.err();
+        }
+    }
+
     fn screen(&self, pointer: Point, dragging: bool) -> Option<usize> {
         let held = self.current.filter(|_| {
             self.press.is_some()
                 || self.surface.menu_open
                 || matches!(
                     self.surface.mode,
-                    Mode::List | Mode::Compose | Mode::Summary | Mode::Receipt
+                    Mode::List | Mode::Compose | Mode::Summary | Mode::Receipt | Mode::Drop
                 )
         });
         select_screen(
@@ -350,9 +430,13 @@ impl Edge {
             }
             return;
         }
+        let new = self.popup.hwnd.is_invalid();
         if let Err(error) = self.popup.create() {
             eprintln!("Could not create floating bar: {error}");
             return;
+        }
+        if new {
+            drop::accept(self.popup.hwnd, Box::new(Tray(self.app.clone())));
         }
         if now < self.surface.hidden_until {
             self.hide((self.surface.hidden_until - now).min(model::HIDE_MS) as u32);
@@ -378,7 +462,11 @@ impl Edge {
         let screen = &self.screens[index];
         let changed = self.current != Some(screen.handle);
         if changed || dirty || now.abs_diff(self.last_probe) >= 1000 {
-            self.active = crate::idle::idle_seconds().is_some_and(|seconds| seconds < 45);
+            let active = crate::idle::idle_seconds().is_some_and(|seconds| seconds < 45);
+            if active && !self.active {
+                self.surface.recalled = now;
+            }
+            self.active = active;
             self.surface.fullscreen =
                 self.settings.quiet_fullscreen && platform::fullscreen_monitor(screen.handle);
             self.last_probe = now;
@@ -392,8 +480,8 @@ impl Edge {
         let scale = screen.scale;
         let dock = Dock::configured(&self.settings);
         let side = grip.map_or(dock.side, |grip| grip.side);
-        let rows = self.surface.data.tasks.len();
-        let bar = work.dock(dock, Mode::Bar, rows, scale);
+        // Carried and landing it is only the ring and the number.
+        let bar = work.dock(dock, Mode::Bar, 0, scale);
         let previous = self
             .popup
             .frame
@@ -404,7 +492,7 @@ impl Edge {
         if changed && self.surface.mode == Mode::Bar {
             self.surface.collapse();
         }
-        let tick = unsafe { GetTickCount64() };
+        let tick = pacer::clock();
         let notice = !self.reduced && motion::notice_moving(&self.surface, now);
         let transitioning =
             previous.is_some_and(|frame| matches!(frame.mode, Mode::Summary | Mode::Receipt));
@@ -436,15 +524,23 @@ impl Edge {
         {
             self.landing = None;
         }
+        let cue = if dragging || landing_frame.is_some() {
+            Cue::None
+        } else {
+            self.surface.data.cue(now)
+        };
+        let rows = |surface: &Surface, mode: Mode| if mode == Mode::Bar { cue.rows() } else { surface.rows().len() };
+        let mut touched = false;
         if dragging {
             self.surface.collapse();
         } else if self.press.is_none() && self.landing.is_none() && self.pending.is_none() {
             let free = !window::left_pressed();
             let mode = self.surface.mode;
-            let target = work.dock(dock, mode, rows, scale);
+            let target = work.dock(dock, mode, rows(&self.surface, mode), scale);
             let over = target.inside(pointer, mode.radius() as f32 * scale as f32)
                 && previous.is_none_or(|frame| frame.inside(pointer));
             self.surface.hover(now, pointer, free && over, px(5, scale));
+            touched = over && self.surface.mode == Mode::Bar;
         }
         let mode = self.surface.mode;
         let data = &self.surface.data;
@@ -453,36 +549,51 @@ impl Edge {
         } else {
             None
         };
-        let cycle =
-            self.active && animate && mode == Mode::Bar && !data.quiet && self.press.is_none();
-        let follow = if mode == Mode::Bar && self.press.is_some() {
-            motion::follow(bar, pointer)
-        } else {
-            0.
-        };
-        let target = Shape::new(mode, side, rows, countdown.is_some());
+        self.motion.touch(touched);
+        self.motion
+            .tally(tick, data.loaded().then_some(data.count), animate);
+        let target = Shape::new(mode, side, rows(&self.surface, mode), countdown.is_some());
         self.motion.gather = mode == Mode::Summary && self.surface.automatic && notice;
-        let (shape, opacity, mut light) = self.motion.step(tick, target, follow, animate, cycle);
-        light.illuminate(&self.surface, now, self.reduced, self.active);
+        let (shape, opacity, light) = self.motion.step(tick, target, animate);
         let (shape, bounds) = if let Some(grip) = grip {
             (shape, self.drag_bounds(grip, pointer, screen))
         } else {
             landing_frame.unwrap_or_else(|| (shape, shape.bounds(work, dock, scale)))
         };
-        let frame = Frame {
+        let shift = |distance: f32| (distance * scale as f32).round() as i32;
+        let mut bounds = bounds;
+        bounds.left += shift(motion::shake(&self.surface, now, self.reduced));
+        let mut frame = Frame {
             bounds,
             mode,
             side,
             scale,
             shape,
             opacity,
-            title_opacity: motion::title_opacity(&self.surface, now, self.reduced),
+            title_opacity: 1.,
+            strike: 0.,
+            reveal: motion::REVEALED,
+            roll: None,
+            presence: 1.,
             light,
             countdown,
+            cue,
             overdue: mode == Mode::List && data.overdue(now),
             row_minutes: self.surface.row_minutes(now),
+            settling: 1.,
+            undo: false,
         };
-        let hover = (matches!(mode, Mode::List | Mode::Compose | Mode::Summary)
+        frame.choreograph(&mut self.motion, &self.surface, now, self.reduced, self.active);
+        // It comes in from the edge it lives on.
+        let away = shift(28. * motion::entrance(frame.presence));
+        match side {
+            Placement::Top => frame.bounds.top -= away,
+            Placement::Bottom => frame.bounds.top += away,
+            Placement::Left => frame.bounds.left -= away,
+            Placement::Right => frame.bounds.left += away,
+        }
+        let (frame, light) = (frame, frame.light);
+        let hover = (matches!(mode, Mode::List | Mode::Compose | Mode::Summary | Mode::Receipt)
             && frame.interactive(pointer))
         .then(|| self.surface.hit(frame.local(pointer)));
         let redraw = dirty || hover != self.hover;
@@ -496,11 +607,16 @@ impl Edge {
                 hover: self.hover.as_ref(),
                 pending: match &self.pending {
                     Some(Pending::Task(change)) => Some(change.id.as_str()),
+                    Some(Pending::Undo(undo)) => Some(undo.id.as_str()),
                     _ => None,
                 },
             },
             redraw,
         );
+        // Its own menu and input fields lie above it.
+        if !self.surface.editing && !self.surface.menu_open && self.surface.mode != Mode::Compose {
+            self.popup.keep_on_top(window::front(), now);
+        }
         if !self.surface.editing || self.popup.frame.is_none() {
             self.end_edit();
         } else if self
@@ -514,29 +630,41 @@ impl Edge {
             })
         {
             self.end_edit();
-            self.surface.flash(Mode::Error, now + 2200);
+            self.surface.flash(Mode::Error, now, 2200);
         }
         self.popup.schedule(if self.popup.frame.is_none() {
             1000
-        } else if self.motion.moving || notice || dragging || landing_frame.is_some() {
-            16
+        } else if self.motion.moving
+            || notice
+            || dragging
+            || landing_frame.is_some()
+            // A reminder's ring is running down.
+            || mode == Mode::Summary && !self.reduced && self.surface.life(now).is_some()
+        {
+            window::EVERY_FRAME
         } else if self.press.is_some() {
             32
         } else if let Some(interval) = self.surface.hover_interval(now) {
             interval
         } else if mode == Mode::Summary {
-            64
+            // Breathing, too slow to need more.
+            if self.surface.automatic && !self.reduced {
+                33
+            } else {
+                64
+            }
         } else if !self.active && !self.reduced && light.unread.is_some() {
             200
         } else if !self.active {
             500
         } else if matches!(mode, Mode::List | Mode::Compose | Mode::Receipt) {
             90
-        } else if cycle && (light.unread.is_some() || light.progress.is_some()) {
+        } else if self.surface.data.quiet || self.reduced {
+            300
+        } else if light.unread.is_some() || light.progress.is_some() {
             50
-        } else if cycle {
-            100
         } else {
+            // Nothing moves at rest but the ring, a hair every five seconds; a pointer announces itself.
             300
         });
     }
@@ -588,7 +716,7 @@ impl Edge {
             draft.problem = Some(problem);
         } else if !matches!(option, OptionButton::Priority(_)) && self.sync_clock().is_err() {
             self.end_edit();
-            self.surface.flash(Mode::Error, now + 2200);
+            self.surface.flash(Mode::Error, now, 2200);
         }
     }
 
@@ -622,7 +750,7 @@ impl Edge {
                         self.editor = Some(field);
                         self.surface.editing = true;
                     }
-                    Err(_) => self.surface.flash(Mode::Error, now + 2200),
+                    Err(_) => self.surface.flash(Mode::Error, now, 2200),
                 }
             }
             Action::NewTask if self.editor.is_none() => {
@@ -642,7 +770,7 @@ impl Edge {
                         self.surface.draft.problem = None;
                         if self.sync_clock().is_err() {
                             self.end_edit();
-                            self.surface.flash(Mode::Error, now + 2200);
+                            self.surface.flash(Mode::Error, now, 2200);
                         }
                     }
                     Err(_) => return Some(Effect::Open(Target::NewTask)),
@@ -683,8 +811,34 @@ impl Edge {
             }
             Action::Open => return Some(Effect::Open(Target::Open)),
             Action::Task(id) => return Some(Effect::Open(Target::Task(id))),
-            Action::Reschedule(id) => return Some(Effect::Open(Target::Reschedule(id))),
-            Action::Complete(..) | Action::Snooze(..) => {
+            Action::Reschedule(id) => {
+                self.surface.postponing = None;
+                return Some(Effect::Open(Target::Reschedule(id)));
+            }
+            Action::Postpone(id) => self.surface.offer(id, now),
+            Action::Undo(id) => {
+                let undo = self.surface.undo(&id)?.clone();
+                let request = undo.request();
+                self.pending = Some(Pending::Undo(undo));
+                return Some(Effect::Write(request));
+            }
+            Action::FocusToggle | Action::FocusFinish => {
+                let focus = self.surface.data.focus(now)?;
+                let verb = match (&action, focus.paused) {
+                    (Action::FocusFinish, _) => "finish",
+                    (_, true) => "resume",
+                    _ => "pause",
+                };
+                let request = Request {
+                    method: "POST".into(),
+                    path: format!("/focus/{verb}"),
+                    body: Some(json!({ "id": focus.id, "expectedVersion": focus.version })),
+                    idempotency_key: None,
+                };
+                self.pending = Some(Pending::Focus);
+                return Some(Effect::Write(request));
+            }
+            Action::Complete(..) | Action::Snooze(..) | Action::Move(..) => {
                 let change = TaskChange::prepare(action, &self.surface, now)?;
                 let request = change.request();
                 self.pending = Some(Pending::Task(change));
@@ -739,7 +893,7 @@ impl Edge {
                 pointer,
                 self.drag_bounds(press.grip, pointer, screen),
                 destination,
-                unsafe { GetTickCount64() },
+                pacer::clock(),
             ));
             self.motion = Motion::default();
             self.surface.collapse();
@@ -832,7 +986,12 @@ impl Edge {
                 self.current = None;
             }
             WM_TIMECHANGE => self.last_probe = 0,
-            WM_MOUSEMOVE if self.press.is_none() => self.active = true,
+            WM_MOUSEMOVE if self.press.is_none() => {
+                if !self.active {
+                    self.surface.recalled = now;
+                }
+                self.active = true;
+            }
             WM_TIMER if self.press.is_none() => {}
             _ => effect = self.input(message, now),
         }

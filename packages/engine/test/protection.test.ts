@@ -10,6 +10,9 @@ const when = "2026-09-07T01:00:00.000Z";
 const later = "2026-09-07T03:00:00.000Z";
 
 /** Writes a task's checklist and stats rows the way the stores do. */
+/** Takes what migration 10 added out of a copy, to give it an older shape. */
+const UNDO_V10 = "DROP TABLE task_deferrals; DROP TABLE trash_task_deferrals; DROP TABLE focus_days; ALTER TABLE series DROP COLUMN rule_data;";
+
 function setMeta(engine: TaskEngine, taskId: string, meta: { spent: number; deferrals: number; checklist: { version: number; subtaskIds: string[] } }) {
   engine.db.prepare(`INSERT INTO task_stats (task_id, focus_spent_ms, planner_deferrals) VALUES (?, ?, ?)
     ON CONFLICT(task_id) DO UPDATE SET focus_spent_ms = excluded.focus_spent_ms, planner_deferrals = excluded.planner_deferrals`)
@@ -140,7 +143,7 @@ it("converts the settings-key metadata of a pre-v7 backup into the task tables",
   // Rewrite the copy into the schema-6 shape: no metadata tables, data in settings keys.
   const copy = new Database(path.join(backups, saved.id));
   try {
-    copy.exec(`DROP TABLE task_origins; DROP TABLE trash_task_origins; DROP TABLE activity; DROP TABLE task_checklists; DROP TABLE task_stats; DROP TABLE trash_task_checklists; DROP TABLE trash_task_stats;
+    copy.exec(`${UNDO_V10} DROP TABLE task_origins; DROP TABLE trash_task_origins; DROP TABLE activity; DROP TABLE task_checklists; DROP TABLE task_stats; DROP TABLE trash_task_checklists; DROP TABLE trash_task_stats;
       DELETE FROM schema_migrations WHERE version >= 7;`);
     const put = copy.prepare("INSERT INTO settings (key, value) VALUES (?, ?)");
     put.run("checklists.task." + task.id, JSON.stringify({ version: 4, items: [{ id: "8b0f6a4e-1d1c-4c1a-9a51-2b4bb0d9f001", title: "Draft", checked: true }], subtaskIds: [child.id] }));
@@ -173,7 +176,7 @@ it("never brings reminder delivery state back from a backup, from v8 or from an 
   // Rewrite the second copy into the schema-7 shape: no delivery columns.
   const copy = new Database(path.join(backups, older.id));
   try {
-    copy.exec("DROP TABLE task_origins; DROP TABLE trash_task_origins; DROP TABLE activity; DROP INDEX reminders_follow_up_idx; DELETE FROM schema_migrations WHERE version >= 8");
+    copy.exec(UNDO_V10 + "DROP TABLE task_origins; DROP TABLE trash_task_origins; DROP TABLE activity; DROP INDEX reminders_follow_up_idx; DELETE FROM schema_migrations WHERE version >= 8");
     for (const table of ["reminders", "trash_reminders"]) {
       for (const column of ["previewed", "deferred", "follow_up_at", "follow_up_round", "follow_up_version"]) {
         copy.exec(`ALTER TABLE ${table} DROP COLUMN ${column}`);

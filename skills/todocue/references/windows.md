@@ -4,12 +4,14 @@ Run on the user's Windows host, as the same user as the desktop app. Use one tra
 
 ## Connect from PowerShell
 
-Prefer an explicit user-selected home over `TODOCUE_HOME`, then the default below. Use `$dataHome`, not the read-only `$HOME`. Replace `$install` if the app was installed elsewhere. Use only a trusted installed launcher. No global Node installation is required.
+Prefer an explicit user-selected home over `TODOCUE_HOME`, then the default below. Use `$dataHome`, not the read-only `$HOME`. `$install` is read from the note the app leaves in its data directory, so it is right for any install folder. Use only a trusted installed launcher. No global Node installation is required.
 
 ```powershell
 $dataHome = if ($env:TODOCUE_HOME) { $env:TODOCUE_HOME } else { Join-Path $env:USERPROFILE '.todocue' }
 $dataHome = (Resolve-Path -LiteralPath $dataHome -ErrorAction Stop).ProviderPath
-$install = Join-Path $env:LOCALAPPDATA 'Programs\TodoCue'
+$install = Join-Path $env:LOCALAPPDATA 'TodoCue'
+$installNote = Join-Path $dataHome 'bin\todocue-runtime-path.txt'
+if (Test-Path -LiteralPath $installNote -PathType Leaf) { $install = Split-Path -Parent (Get-Content -LiteralPath $installNote -Encoding UTF8 -Raw).Trim() }
 $cli = Join-Path $dataHome 'bin\todocue.exe'
 if (!(Test-Path -LiteralPath $cli -PathType Leaf)) { $cli = Join-Path $install 'todocue-cli.exe' }
 if (!(Test-Path -LiteralPath $cli -PathType Leaf)) { $cli = (Get-Command todocue.exe -CommandType Application -ErrorAction Stop).Source }
@@ -26,7 +28,7 @@ try {
 
 Use the same UTF-8 guard for JSON containing Chinese in Windows PowerShell 5.1. Check `$LASTEXITCODE` before parsing stdout; keep stderr separate. Use literal strings and argument arrays, not `Invoke-Expression`, command concatenation or Unix line continuations. Quote comma-separated weekdays, e.g. `'mon,wed,fri'`. Pass each absolute attachment path as one argument with its own `--attach`.
 
-If the home is absent or no CLI is installed, do not create a substitute or switch databases. For first launch open the installed desktop app with the requested home. If the wrapper is missing from PATH after installation, the absolute paths above work without restarting PowerShell. A sleeping packaged runtime starts on a business request; a missing Node process alone is not an error. When the default port is taken or reserved by Windows, the runtime listens on another one; the CLI finds it automatically, so do not assume 47831 or probe ports. On failure run `& $cli @base doctor`. Only for an installed, stopped service use `& $cli @base service start` and retry `context` once. Never echo raw JSON service status from older builds.
+If the home is absent or no CLI is installed, do not create a substitute or switch databases. For first launch open the installed desktop app with the requested home. If the wrapper is missing from PATH after installation, the absolute paths above work without restarting PowerShell. The background program is `todocue-runtime.exe`; builds before the native runtime used Node, so a missing Node process is not an error. When the default port is taken or reserved by Windows, the runtime listens on another one; the CLI finds it automatically, so do not assume 47831 or probe ports. On failure run `& $cli @base doctor`. Only for an installed, stopped service use `& $cli @base service start` and retry `context` once. Never echo raw JSON service status from older builds.
 
 For an MCP client use the **absolute** installed `todocue-cli.exe` as the program and `['--home', absoluteHome, 'mcp']` as separate arguments. Do not add `--json`, shell quoting, or environment placeholders the client cannot expand. Keep stdio for MCP messages.
 

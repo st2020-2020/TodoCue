@@ -40,19 +40,25 @@ todocue --json add '评审' --at '2026-09-08T09:00:00+08:00' --remind '2026-09-0
 todocue --json edit TASK_ID --priority none --clear-remind --clear-estimate --expect VERSION
 ```
 
-## 每日或每周都要完成一次的待办
+## 重复的待办
 
 | 设置 | CLI | MCP 创建字段 |
 |---|---|---|
-| 频率 | `--repeat daily` 或 `--repeat weekly --weekdays mon,wed,fri` | `repeat` 为 `{"kind":"daily"}` 或 `{"kind":"weekly","weekdays":[1,3,5]}`，周一为 1 |
+| 每天 | `--repeat daily` | `repeat` 为 `{"kind":"daily"}` |
+| 每周几 | `--repeat weekly --weekdays mon,wed,fri` | `{"kind":"weekly","weekdays":[1,3,5]}`，周一为 1 |
+| 每月几号 | `--repeat monthly --on 5`，月底用 `--on 31` | `{"kind":"monthly","day":5}`，没有这一天的月份算最后一天 |
+| 每年某天 | `--repeat yearly --on 03-08` | `{"kind":"yearly","month":3,"day":8}` |
+| 每隔几天 | `--repeat interval --every 3`，隔周用 `--every 14` | `{"kind":"interval","days":3}`，从开始日期数，2–365 |
+| 工作日（按国内放假调休） | `--repeat workday` | `{"kind":"workday"}`。节假日跳过，补班日照常；只要周一到周五用 weekly |
 | 每次计划时间 | `--time 09:00` | `scheduledTime` |
 | 每次提醒时间 | `--remind-time 08:50` | `reminderTime` |
 | 起止日期 | `--start YYYY-MM-DD --end YYYY-MM-DD` | `startDate`、`endDate`，截止日包含在内，可以省略结束日期 |
 
-使用任务时区的本地时间。创建时须在未来 30 天生成窗口中有实例。系列不支持统一截止时间，附件只存到首个实例。编辑实例不会改变整个系列。修改重复规则需先核对已生成的任务，按用户意图停止旧系列、建立新系列。每月、按年和任意间隔的任务重复规则暂不支持，不能擅自改成每日。
+使用任务时区的本地时间。未来 30 天的实例会预先生成；这段时间里没有的（每年一次、几个月后才开始）也会先生成最近的一次。系列不支持统一截止时间，附件只存到首个实例。编辑实例不会改变整个系列。修改重复规则需先核对已生成的任务，按用户意图停止旧系列、建立新系列。`add --help` 里没有 monthly 等选项时，说明装的是旧版本，只支持每天和每周：如实告诉用户，不能擅自换成别的规则。农历、「每月第二个周二」这类规则还不支持。
 
 ## 范围
 
 - “工作日每半小时提醒喝水”用[周期提醒](periodic-reminders.md)，不会生成一串待办。
 - 完成、重新打开、取消、跳过、延后提醒、删除和停止系列使用主文档中的专用命令。删除前确认用户确实要求删除。
+- 每周回顾用 `review`（MCP 为 `todocue_review`），只读。返回里的 `deferred` 是这周推迟过的任务，`total` 是累计次数。
 - 「拆成步骤」用 MCP 的 `todocue_add_checklist_items` 往任务的子清单追加步骤（每次最多 20 条，保留已有步骤）；CLI 没有对应命令。手动排序、从回收站还原及全局通知偏好属于桌面端其他操作，CLI 和 MCP 没有对应的写入工具。遇到这些需求说明范围，不要写进备注假装已经生效。

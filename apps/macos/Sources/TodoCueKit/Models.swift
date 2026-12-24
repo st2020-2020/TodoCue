@@ -101,6 +101,8 @@ public struct TodoTask: Codable, Identifiable, Hashable, Sendable {
 public enum RecurrenceRule: Codable, Hashable, Sendable {
     case daily
     case weekly(weekdays: [Int])
+    /// A rule this client cannot draw or edit (monthly, yearly, …). Its tasks still show; the rule is only named.
+    case other(kind: String)
 
     enum CodingKeys: String, CodingKey { case kind, weekdays }
 
@@ -110,7 +112,7 @@ public enum RecurrenceRule: Codable, Hashable, Sendable {
         switch kind {
         case "daily": self = .daily
         case "weekly": self = .weekly(weekdays: try c.decode([Int].self, forKey: .weekdays))
-        default: throw DecodingError.dataCorruptedError(forKey: .kind, in: c, debugDescription: "unknown rule kind \(kind)")
+        default: self = .other(kind: kind)
         }
     }
 
@@ -121,6 +123,7 @@ public enum RecurrenceRule: Codable, Hashable, Sendable {
         case .weekly(let weekdays):
             try c.encode("weekly", forKey: .kind)
             try c.encode(weekdays, forKey: .weekdays)
+        case .other(let kind): try c.encode(kind, forKey: .kind)
         }
     }
 
@@ -130,6 +133,7 @@ public enum RecurrenceRule: Codable, Hashable, Sendable {
         case .weekly(let days):
             let names = [L10n.tr("一"), L10n.tr("二"), L10n.tr("三"), L10n.tr("四"), L10n.tr("五"), L10n.tr("六"), L10n.tr("日")]
             return L10n.tr("每周 ") + days.sorted().compactMap { $0 >= 1 && $0 <= 7 ? names[$0 - 1] : nil }.joined(separator: L10n.language == .chinese ? "、" : ", ")
+        case .other: return L10n.tr("重复")
         }
     }
 }
@@ -357,6 +361,7 @@ public struct TaskPayload: Sendable {
         switch rule {
         case .daily: fields[key] = .object(["kind": .string("daily")])
         case .weekly(let days): fields[key] = .object(["kind": .string("weekly"), "weekdays": .array(days.map { .int($0) })])
+        case .other: break // never offered by this client's form
         }
     }
 }

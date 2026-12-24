@@ -21,7 +21,13 @@ function fixtureAssets(directory) {
   }
 }
 
-for (const scenario of ['new', 'draft', 'public', 'api-error', 'upload-error']) {
+/** What a repository without an Apple certificate has to publish. */
+function withoutMac(directory) {
+  for (const name of fs.readdirSync(directory)) if (name.includes('macOS')) fs.unlinkSync(path.join(directory, name));
+  return assets.filter(name => !name.includes('macOS'));
+}
+
+for (const scenario of ['new', 'draft', 'public', 'api-error', 'upload-error', 'windows-only']) {
   test(`publishing ${scenario}: a release becomes public only after successful upload`, { skip: process.platform === "win32" }, t => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'todocue-publish-test-'));
     t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
@@ -29,6 +35,7 @@ for (const scenario of ['new', 'draft', 'public', 'api-error', 'upload-error']) 
     fs.writeFileSync(path.join(directory, 'release-notes/v0.1.0.md'), '# TodoCue v0.1.0\n');
     fs.mkdirSync(path.join(directory, 'release-assets'));
     fixtureAssets(path.join(directory, 'release-assets'));
+    const expected = scenario === 'windows-only' ? withoutMac(path.join(directory, 'release-assets')) : assets;
     fs.mkdirSync(path.join(directory, 'bin'));
     const mock = `#!${process.execPath}
 const fs = require('node:fs');
@@ -45,15 +52,15 @@ if (args[1] === 'upload' && process.env.SCENARIO === 'upload-error') process.exi
     const result = spawnSync('bash', [path.resolve(import.meta.dirname, '../ci-publish-release.sh')], {
       cwd: directory, encoding: 'utf8', env: { ...process.env, PATH: `${directory}/bin:${process.env.PATH}`,
         GITHUB_REPOSITORY: 'example/todocue', RELEASE_VERSION: '0.1.0', GITHUB_REF_NAME: 'v0.1.0',
-        CALLS: path.join(directory, 'calls.jsonl'), SCENARIO: scenario },
+        CALLS: path.join(directory, 'calls.jsonl'), SCENARIO: scenario, RELEASE_MACOS: String(scenario !== 'windows-only') },
     });
     const calls = fs.readFileSync(path.join(directory, 'calls.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
     const published = calls.some(args => args[1] === 'edit' && args.includes('--draft=false'));
-    assert.equal(published, ['new', 'draft'].includes(scenario), result.stderr);
+    assert.equal(published, ['new', 'draft', 'windows-only'].includes(scenario), result.stderr);
     assert.equal(result.status === 0, published, result.stderr);
     if (published) {
       const upload = calls.find(args => args[1] === 'upload');
-      for (const file of [...assets, 'SHA256SUMS']) assert.ok(upload.includes(`release-assets/${file}`));
+      assert.deepEqual(upload.filter(arg => arg.startsWith('release-assets/')).sort(), [...expected, 'SHA256SUMS'].map(file => `release-assets/${file}`).sort());
       assert.ok(calls.findIndex(args => args[1] === 'upload') < calls.findIndex(args => args[1] === 'edit'));
       if (scenario === 'new') assert.ok(calls.find(args => args[1] === 'create').includes('--draft'));
     }
@@ -68,6 +75,17 @@ test('release checksums include both Windows variants for both architectures', c
   assert.deepEqual(verifyReleaseAssets(directory, '0.1.0').sort(), [...assets].sort());
   const lines = fs.readFileSync(path.join(directory, 'SHA256SUMS'), 'utf8').trim().split('\n');
   assert.deepEqual(lines.sort(), assets.map(name => `${createHash('sha256').update(name).digest('hex')}  ${name}`).sort());
+});
+
+test('a release without Mac packages lists the Windows ones and refuses a stray Mac one', context => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'todocue-assets-test-'));
+  context.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  fixtureAssets(directory);
+  assert.throws(() => verifyReleaseAssets(directory, '0.1.0', false), /Mac package/);
+  const windows = withoutMac(directory);
+  assert.throws(() => verifyReleaseAssets(directory, '0.1.0'));
+  assert.deepEqual(verifyReleaseAssets(directory, '0.1.0', false).sort(), windows.sort());
+  assert.equal(fs.readFileSync(path.join(directory, 'SHA256SUMS'), 'utf8').trim().split('\n').length, 4);
 });
 
 for (const scenario of ['missing-windows', 'missing-online', 'tampered-online', 'tampered-mac']) {

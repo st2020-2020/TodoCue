@@ -1,8 +1,8 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { DateTime } from "luxon";
 import { client } from "./bridge.js";
 import { previewCaptures, submitCaptures, type CaptureRow } from "./captureBatch.js";
-import { captureProblem, type CaptureDraft } from "./captureParser.js";
+import { captureProblem, captureRule, type CaptureDraft } from "./captureParser.js";
+import { ruleLabel } from "./dates.js";
 import { Icon } from "./icons.js";
 import { chord, isSubmitChord } from "./platform.js";
 import { isCompositionKey } from "./quickAdd.js";
@@ -26,18 +26,21 @@ function CapturePreview({ row, index, single, language, projectsId, problem, upd
   const en = language === "en";
   const { draft, savedId } = row;
   const open = expanded ?? single;
-  const weekday = DateTime.fromISO(draft.date, { zone: draft.timezone }).setLocale(language);
   const kinds = {
     plan: en ? "Planned" : "计划",
     due: en ? "Due" : "截止",
     daily: en ? "Daily" : "每天",
+    workday: en ? "Workdays (China)" : "工作日",
     weekly: en ? "Weekly" : "每周",
+    monthly: en ? "Monthly" : "每月",
+    yearly: en ? "Yearly" : "每年",
+    interval: en ? "Every few days" : "每隔几天",
   };
+  const rule = draft.date ? captureRule(draft) : null;
   const priorities = en ? { none: "None", high: "High", medium: "Medium", low: "Low" }
     : { none: "无", high: "高", medium: "中", low: "低" };
   const summary = [
-    draft.date ? `${kinds[draft.kind]} ${draft.date}` : en ? "Unscheduled" : "未安排",
-    draft.kind === "weekly" && weekday.isValid && weekday.toFormat("cccc"),
+    rule ? `${ruleLabel(rule, language)} · ${en ? "from" : "从"} ${draft.date}` : draft.date ? `${kinds[draft.kind]} ${draft.date}` : en ? "Unscheduled" : "未安排",
     draft.time, draft.remind && (en ? "Reminder" : "提醒"),
     draft.project && `#${draft.project}`, draft.priority !== "none" && `!${priorities[draft.priority]}`,
     draft.estimate && `${draft.estimate} ${en ? "min" : "分钟"}`,
@@ -64,8 +67,11 @@ function CapturePreview({ row, index, single, language, projectsId, problem, upd
               {Object.entries(kinds).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
             </select>
           </label>
-          <label>{draft.kind === "weekly" || draft.kind === "daily" ? (en ? "First date" : "首次日期") : (en ? "Date" : "日期")}
-            <input type="date" value={draft.date} onChange={event => update({ date: event.target.value })} />
+          {draft.kind === "interval" && <label>{en ? "Every (days)" : "间隔（天）"}
+            <input type="number" min={2} max={365} value={draft.every ?? 2} onChange={event => update({ every: Math.min(365, Math.max(2, Number(event.target.value) || 2)) })} />
+          </label>}
+          <label>{rule ? (en ? "First date" : "首次日期") : (en ? "Date" : "日期")}
+            <input type="date" value={draft.date} onChange={event => update({ date: event.target.value, monthEnd: false })} />
           </label>
           <label>{en ? "Time" : "时间"}
             <input type="time" step={draft.time.length > 5 ? 1 : 60} value={draft.time}

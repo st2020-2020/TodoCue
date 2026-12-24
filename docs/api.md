@@ -11,7 +11,7 @@ CLI, MCP, the native macOS client and the shared desktop preview are thin client
   ```
 - Every request except `GET /v1/health` needs `Authorization: Bearer <token>`.
 - Default port `47831` (`TODOCUE_PORT` overrides). All routes are under `/v1`.
-- In managed Windows builds the Rust host keeps the loopback port while the Node worker sleeps. `windowsSleeping: true` in the connection file is not an outage. The next business request wakes the worker; allow for startup latency. A desktop event subscription reconnects on worker generation changes. Avoid periodic health probes if you want idle sleep.
+- On Windows the packaged runtime is a native program (`crates/`) that stays running and does not sleep; it serves this same contract. Up to v0.10.3 a Rust host kept the port while a Node worker slept, marked by `windowsSleeping: true` in the connection file; clients still accept that field.
 - JSON bodies; `Content-Type: application/json`.
 - Errors: `{ "error": { "code": "...", "message": "...", "details"?: … } }` with codes
   `VALIDATION_ERROR`(400) `UNAUTHORIZED`(401) `NOT_FOUND`(404) `VERSION_CONFLICT`(409)
@@ -49,6 +49,10 @@ CLI, MCP, the native macOS client and the shared desktop preview are thin client
   "version": 1, "createdAt": "…Z", "updatedAt": "…Z"
 }
 ```
+
+`deferrals` is present once the task's day (its plan, or its deadline when it has no plan) has been moved later
+at least once, and counts how often. Moving it straight back within ten minutes takes the last one away; taking
+the plan away does not count.
 
 `origin` is present only on tasks created through the CLI (`cli`) or an MCP client (`mcp:<name>`); it moves
 to and from the Trash with the task. For a series only the first instance carries it.
@@ -113,12 +117,15 @@ The following authenticated routes use the same data directory as `/v1/board`. T
 | Method | Path | Request / result |
 | --- | --- | --- |
 | GET, PATCH | `/v1/reminder-policy` | Patch at least one of `privacy` (boolean), `meetingQuiet` (boolean, default on: on Windows, while a camera or microphone is in use, ordinary reminders are held a minute at a time and then delivered together; urgent ones are not held), `minutes` (30 or 60), `until` (ISO instant or `null` to end the current quiet period), `workdays` (`{start,end}` in `HH:mm` or `null`). Do not combine `minutes` and `until`. Returns `{policy,quietUntil,quietStartsAt,focusUntil,timezone}`. |
-| GET | `/v1/desktop/state` | Returns `{privacy,quiet,focus,unhandled}`. Focus is null or `{title,remainingSeconds,autoPause,paused}`. A private title is blank. Quiet includes a running focus timer. Each entry in `unhandled` contains only `{id,taskId,fireAt}`. The array is empty while private or quiet. |
+| GET | `/v1/desktop/state` | Returns `{privacy,quiet,focus,unhandled}`. Focus is null or `{id,version,title,durationSeconds,remainingSeconds,autoPause,paused}`; `id` and `version` are what `/v1/focus/pause`, `/resume` and `/finish` ask for. A private title is blank. Quiet includes a running focus timer. Each entry in `unhandled` contains only `{id,taskId,fireAt}`. The array is empty while private or quiet. |
 | GET | `/v1/focus` | `{active,last}`. Use the active session's `id` and `version` for commands. |
 | POST | `/v1/focus/start` | `{minutes,taskId?,autoPause?,language?}`. Duration is 1–1440 minutes. Omit the task or set it to `null` for a free session. |
 | POST | `/v1/focus/pause`, `/v1/focus/resume`, `/v1/focus/finish`, `/v1/focus/extend` | `{id,expectedVersion}`; extend also requires `minutes`. |
 | POST | `/v1/focus/away` | `{seconds}` reports idle time; the host may report zero for a lock. Only applicable to auto-pause sessions. |
 | GET, PUT | `/v1/focus/estimates` (GET), `/v1/focus/estimates/:id` (PUT) | Read the estimate/time log or set `{minutes}` (0–43200) on a task. PUT returns `{id,minutes}`. |
+| GET | `/v1/review?date=YYYY-MM-DD` | One week, Monday to Sunday, around `date` (default today): `{from,to,today,timezone,days,completed,created,focusMinutes,previous,projects,done,deferred}`. `days` has seven `{date,completed,focusMinutes}`. `previous` is the week before, up to the same weekday while the week is still running. `projects` lists the busiest six (`project` null is none), `done` up to 200 finished tasks in order, `deferred` the five tasks put off most often that week with `count` (this week) and `total`. Focused time is kept by day for 400 days. |
+| GET, PATCH | `/v1/phone` | Reminders on the phone, off by default. Settings: `enabled`, `address` (null removes it), `hideTitles`, `whenAway`. Returns `{enabled,channel,address,hideTitles,whenAway,awaySupported,last}`; `address` comes back shortened, never whole. `channel` follows from the address: `bark`, `wecom`, `feishu`, `dingtalk`, `serverchan`, or `ntfy` for any other host. Plain `http` is accepted only for this computer and the local network. Task reminders are passed on once, when they go out; previews, follow-ups and periodic reminders are not. With `whenAway` (Windows runtime) a reminder is sent only once the computer has been idle for three minutes and the task still waits, within half an hour. |
+| POST | `/v1/phone/test` | `{language?}`. Sends a test message; `UNAVAILABLE` with the service's reason when it is refused. |
 | GET, PATCH | `/v1/planner` | Settings: `enabled`, `time`, `workEnd` (`HH:mm`), `weekdays` (1 = Monday through 7 = Sunday). Returns `{settings,nextAt,privacy,deferrals}`; `nextAt` is UTC or null. |
 | GET, POST | `/v1/inbox` (GET), `/v1/inbox/batch`, `/v1/inbox/undo` (POST) | [Reminder states and atomic batch edits](inbox.md). Bulk `snooze` requires either `minutes` (1–43200) or `until` (future instant with offset), never both. Batch returns `{count,undoToken}`; use `{token}` to undo the latest batch once. |
 | GET, PATCH, POST | `/v1/checklists/templates`, `/v1/tasks/:id/checklist` (GET, PATCH), `/v1/checklists/apply` (POST) | [Templates, checkboxes and independent child tasks](checklists.md). |
@@ -171,7 +178,7 @@ Use `priority` values `none` (普通), `low` (低), `medium` (重要) or `high` 
 Planning, deadlines and priority never implicitly set a reminder. Use `reminderAt` for one-off notifications.
 
 For recurring work, send local occurrence times. The runtime creates a series and returns
-`{ task: <first instance>, series }`. Use `{"kind":"daily"}` or the weekly rule below.
+`{ task: <first instance>, series }`. The rules are listed under [Series](#series).
 Deadlines are per instance. Any attachments supplied here belong to the first instance only.
 
 ```json
@@ -219,12 +226,23 @@ Tasks whose scheduled time has not arrived are excluded.
 
 ```json
 { "id": "s_…", "title": "…", "notes": null, "project": null, "priority": "none", "estimateMinutes": null,
-  "rule": { "kind": "daily" } | { "kind": "weekly", "weekdays": [1,2] },
+  "rule": { "kind": "daily" },
   "scheduledTime": "09:00" | null, "reminderTime": "08:50" | null, "timezone": "…",
   "startDate": "…", "endDate": null, "status": "active|stopped", "stoppedAt": null,
   "generatedThrough": "…", "version": 1, "createdAt": "…Z", "updatedAt": "…Z" }
 ```
-Instances are pre-generated 30 days ahead and topped up on start, day change and queries.
+| Rule | Happens |
+| --- | --- |
+| `{"kind":"daily"}` | Every day |
+| `{"kind":"weekly","weekdays":[1,3]}` | On those days, 1 = Monday |
+| `{"kind":"interval","days":3}` | Every so many days (2–365), counted from `startDate` |
+| `{"kind":"monthly","day":5}` | On that day (1–31). A month without it uses its last day, so 31 is the end of the month |
+| `{"kind":"yearly","month":3,"day":8}` | Once a year; 29 February falls on the 28th in other years |
+| `{"kind":"workday"}` | On working days in mainland China: public holidays are skipped, make-up workdays are included. Years whose holidays have not been announced count Monday to Friday (table: `packages/shared/src/holidays.json`) |
+
+Instances are pre-generated 30 days ahead and topped up on start, day change and queries. When none falls into
+that window (a yearly rule, a start date months away) the next one is generated anyway; the one after it follows
+once that day has passed. A client that does not know a `kind` should show the task without its rule.
 Editing/completing/skipping affects one instance. Stopping cancels instances after today and keeps history.
 To change a rule: stop the series and create a new one.
 

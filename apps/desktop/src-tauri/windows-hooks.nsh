@@ -1,6 +1,12 @@
 !macro NSIS_HOOK_PREINSTALL
-  IfFileExists "$INSTDIR\runtime\bin\node.exe" 0 todocue_stop_done
+  ; Up to 0.10.3 the background runtime was Node; that version has to stop itself.
+  IfFileExists "$INSTDIR\runtime\bin\node.exe" 0 todocue_stop_native
     nsExec::ExecToLog '$\"$INSTDIR\runtime\bin\node.exe$\" $\"$INSTDIR\runtime\packages\cli\dist\index.js$\" windows-integration stop'
+    Goto todocue_stop_check
+  todocue_stop_native:
+  IfFileExists "$INSTDIR\todocue-cli.exe" 0 todocue_stop_done
+    nsExec::ExecToLog '$\"$INSTDIR\todocue-cli.exe$\" windows-integration stop'
+  todocue_stop_check:
     Pop $0
     StrCmp $0 "0" todocue_stop_done
       Abort "TodoCue background runtime could not stop. Please close it before upgrading."
@@ -14,7 +20,11 @@
   WriteRegStr HKCU "Software\Classes\todocue" "" "URL:TodoCue"
   WriteRegStr HKCU "Software\Classes\todocue" "URL Protocol" ""
   WriteRegStr HKCU "Software\Classes\todocue\shell\open\command" "" '$\"$INSTDIR\${MAINBINARYNAME}.exe$\" $\"%1$\"'
-  nsExec::ExecToLog '$\"$INSTDIR\runtime\bin\node.exe$\" $\"$INSTDIR\runtime\packages\cli\dist\index.js$\" windows-integration start'
+  ; What the Node runtime left behind. A file an agent still has open goes at a later start of the app.
+  IfFileExists "$INSTDIR\runtime\bin\node.exe" 0 todocue_node_gone
+    RMDir /r "$INSTDIR\runtime"
+  todocue_node_gone:
+  nsExec::ExecToLog '$\"$INSTDIR\todocue-cli.exe$\" windows-integration start'
   Pop $0
   StrCmp $0 "0" todocue_start_done
     MessageBox MB_OK|MB_ICONSTOP "TodoCue background runtime could not restart ($0). Your data and recovery settings have been kept. Check its background logs and scheduled task, then retry the installation." /SD IDOK
@@ -35,7 +45,7 @@
       StrCpy $0 "stop"
     ${EndIf}
   ${EndIf}
-  nsExec::ExecToLog '$\"$INSTDIR\runtime\bin\node.exe$\" $\"$INSTDIR\runtime\packages\cli\dist\index.js$\" windows-integration $0'
+  nsExec::ExecToLog '$\"$INSTDIR\todocue-cli.exe$\" windows-integration $0'
   Pop $0
   StrCmp $0 "0" todocue_uninstall_done
     Abort "TodoCue integration could not be removed. Data has been kept; retry after closing its runtime."

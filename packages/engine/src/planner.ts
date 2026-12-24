@@ -23,24 +23,39 @@ export function nextPlannerReminder(settings: PlannerSettings, now: Date, timezo
   return null;
 }
 
+const planOf = (row: "NEW" | "OLD") => `planner_day(${row}.scheduled_date, ${row}.scheduled_at, ${row}.timezone)`;
+/** The day a row stands for: its plan, or its deadline when it has none. */
+const dayOf = (row: "NEW" | "OLD") => `coalesce(${planOf(row)}, planner_day(${row}.due_date, ${row}.due_at, ${row}.timezone))`;
+
 /**
- * Counts how often an open task's planned local day moves later, into `task_stats.planner_deferrals`.
- * A TEMP trigger because it calls `planner_day`, a function only this connection defines; the
- * count follows the task to the trash and back, and goes with it when the task is purged.
+ * Notes each time an open task's day moves later (taking its plan away is no move): the total in `task_stats.planner_deferrals`, the
+ * moves in `task_deferrals`. Moving it straight back within ten minutes is an undo and takes the
+ * last one away. TEMP triggers because they call `planner_day`, a function only this connection
+ * defines; both follow the task to the trash and back, and go with it when the task is purged.
  */
 export function installPlannerDeferrals(engine: TaskEngine): void {
   const { db } = engine;
   db.function("planner_day", (date: string | null, at: string | null, zone: string) =>
     date ?? (at ? localDateOf(at, zone) : null));
   db.exec(`
-    CREATE TEMP TRIGGER IF NOT EXISTS planner_postpone AFTER UPDATE OF scheduled_date, scheduled_at ON main.tasks
-    WHEN OLD.status = 'todo' AND NEW.status = 'todo'
-      AND (NEW.scheduled_date IS NOT OLD.scheduled_date OR NEW.scheduled_at IS NOT OLD.scheduled_at)
-      AND planner_day(NEW.scheduled_date, NEW.scheduled_at, NEW.timezone) >
-          planner_day(OLD.scheduled_date, OLD.scheduled_at, OLD.timezone)
+    CREATE TEMP TRIGGER IF NOT EXISTS planner_postpone
+    AFTER UPDATE OF scheduled_date, scheduled_at, due_date, due_at ON main.tasks
+    WHEN OLD.status = 'todo' AND NEW.status = 'todo' AND ${dayOf("NEW")} > ${dayOf("OLD")}
+      AND (${planOf("OLD")} IS NULL OR ${planOf("NEW")} IS NOT NULL)
     BEGIN
       INSERT INTO task_stats(task_id, planner_deferrals) VALUES (NEW.id, 1)
         ON CONFLICT(task_id) DO UPDATE SET planner_deferrals = planner_deferrals + 1;
+      INSERT INTO task_deferrals(task_id, at, from_day, to_day) VALUES (NEW.id, NEW.updated_at, ${dayOf("OLD")}, ${dayOf("NEW")});
+    END;
+    CREATE TEMP TRIGGER IF NOT EXISTS planner_postpone_undo
+    AFTER UPDATE OF scheduled_date, scheduled_at, due_date, due_at ON main.tasks
+    WHEN OLD.status = 'todo' AND NEW.status = 'todo' AND ${dayOf("NEW")} < ${dayOf("OLD")} AND EXISTS (
+      SELECT 1 FROM task_deferrals WHERE rowid = (SELECT max(rowid) FROM task_deferrals WHERE task_id = NEW.id)
+        AND from_day = ${dayOf("NEW")} AND to_day = ${dayOf("OLD")}
+        AND julianday(NEW.updated_at) - julianday(at) < 10.0 / 1440)
+    BEGIN
+      DELETE FROM task_deferrals WHERE rowid = (SELECT max(rowid) FROM task_deferrals WHERE task_id = NEW.id);
+      UPDATE task_stats SET planner_deferrals = max(0, planner_deferrals - 1) WHERE task_id = NEW.id;
     END;
   `);
 }

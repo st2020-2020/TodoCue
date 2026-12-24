@@ -27,6 +27,9 @@ import {
   type PeriodicReminder,
   type PeriodicOccurrence,
   type ActivityEntry,
+  type WeekReview,
+  type PhoneSnapshot,
+  type UpdatePhoneInput,
 } from "@todocue/shared";
 
 export interface HttpClientOptions {
@@ -186,6 +189,13 @@ export class TodoCueClient {
   }
   next() {
     return this.request<NextResult>("GET", "/next");
+  }
+  phone() { return this.request<PhoneSnapshot>("GET", "/phone"); }
+  updatePhone(input: UpdatePhoneInput) { return this.request<PhoneSnapshot>("PATCH", "/phone", input); }
+  testPhone(language: "zh-CN" | "en") { return this.request<PhoneSnapshot>("POST", "/phone/test", { language }); }
+  /** The week around `date` (this week by default). */
+  review(date?: string) {
+    return this.request<WeekReview>("GET", `/review${toQuery({ date })}`);
   }
   projects() {
     return this.request<{ projects: string[] }>("GET", "/projects");

@@ -1,6 +1,7 @@
 import type { Board } from "@todocue/client";
 import type { Task, UpdateTaskInput } from "@todocue/shared";
-import { reschedule, shiftDate, taskOverdue } from "./dates.js";
+import { shiftDate } from "./dates.js";
+import { nextMonday, postponePatch } from "./postpone.js";
 
 /**
  * Sorting out what was left from earlier days, one task at a time, as pure functions: which tasks
@@ -33,23 +34,9 @@ export function markTriaged(today: string, storage: Pick<Storage, "setItem"> = l
   storage.setItem(TRIAGED_KEY, today);
 }
 
-/** The Monday after `today` (a week from today when today is Monday). */
-export function nextMonday(today: string): string {
-  const weekday = new Date(`${today}T12:00:00Z`).getUTCDay(); // 0 = Sunday
-  return shiftDate(today, ((8 - weekday) % 7) || 7);
-}
-
-/**
- * Move a task to `date`: its plan moves there (keeping a clock time), and a deadline that has
- * already passed becomes that day, so the task stops counting as overdue.
- */
+/** Move a task to `date` by the rules of putting it off (postpone.ts). */
 export function moveTo(task: Task, date: string, today: string, now = Date.now()): UpdateTaskInput {
-  const patch = reschedule(task, date, "plan", now);
-  if (taskOverdue(task, today, now)) {
-    patch.dueDate = date;
-    patch.dueAt = null;
-  }
-  return patch;
+  return postponePatch(task, { date }, today, now);
 }
 
 export function triageTarget(choice: Exclude<TriageChoice, "drop">, today: string): string {

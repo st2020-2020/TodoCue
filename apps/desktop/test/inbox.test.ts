@@ -140,6 +140,8 @@ describe("desktop inbox", () => {
     expect(batch).toContain("暂存");
     expect(batch).toContain(call.title);
     const center = renderToStaticMarkup(createElement(Inbox, { ...actions, language: "zh-CN", mode: "reminders" }));
-    for (const label of ["错过", "已通知未完成", "已延后", "发送失败", "重试中", "待发送"]) expect(center).toContain(label);
+    // Filters show once there is something behind them; with nothing at all there are none.
+    expect(center).not.toContain("inbox-filters");
+    for (const label of ["错过", "已通知未完成", "已延后", "发送失败", "重试中", "待发送"]) expect(center).not.toContain(label);
   });
 });

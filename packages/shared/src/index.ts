@@ -1,5 +1,6 @@
 export * from "./errors.js";
 export * from "./schemas.js";
+export * from "./recurrence.js";
 export const RUNTIME_VERSION = "0.10.3";
 export const DEFAULT_PORT = 47831;
 export const API_PREFIX = "/v1";
@@ -7,6 +8,8 @@ export * from "./attachments.js";
 export * from "./periodic.js";
 export * from "./export.js";
 export * from "./planner.js";
+export * from "./review.js";
+export * from "./phone.js";
 export * from "./workflow.js";
 export * from "./inbox.js";
 export * from "./checklists.js";

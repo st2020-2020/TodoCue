@@ -5,8 +5,8 @@ import { randomUUID } from "node:crypto";
 import { TodoCueError, type CreateTaskInput, type Priority, type SnoozeInput, type UpdateTaskInput } from "@todocue/shared";
 import { formatLocal } from "@todocue/engine";
 import type { TodoCueClient } from "@todocue/server";
-import { formatReminderLine, formatSeriesLine, formatTaskDetail, formatTaskLine, print, whenOf, type OutputOptions } from "../output.js";
-import { parseWeekdays, resolveDate, resolveInstant } from "../timeargs.js";
+import { formatReminderLine, formatReview, formatSeriesLine, formatTaskDetail, formatTaskLine, print, whenOf, type OutputOptions } from "../output.js";
+import { parseRepeat, resolveDate, resolveInstant } from "../timeargs.js";
 
 type Ctx = { client: () => TodoCueClient; out: () => OutputOptions };
 
@@ -39,16 +39,17 @@ export function registerTaskCommands(program: Command, ctx: Ctx): void {
     program
       .command("add <title...>")
       .description("create a task (add --repeat for a recurring series)")
-      .option("--repeat <rule>", "daily | weekly")
+      .option("--repeat <rule>", "daily | weekly | monthly | yearly | workday | interval")
       .option("--weekdays <list>", "for weekly: mon,wed,fri or 1,3,5")
+      .option("--on <day>", "for monthly: 1-31 (31 = last day of the month); for yearly: MM-DD")
+      .option("--every <days>", "for interval: every so many days (2-365), counted from the first date")
       .option("--time <HH:mm>", "recurring: local time of each instance")
       .option("--remind-time <HH:mm>", "recurring: local reminder time of each instance")
       .option("--start <date>", "recurring: first date")
       .option("--end <date>", "recurring: last date")
       .option("--idempotency-key <key>", "reuse to make retries safe"),
   ).action(async (titleParts: string[], opts) => {
-    if (opts.repeat !== undefined && !["daily", "weekly"].includes(opts.repeat)) throw TodoCueError.validation("--repeat must be daily or weekly");
-    if (opts.weekdays !== undefined && opts.repeat !== "weekly") throw TodoCueError.validation("--weekdays requires --repeat weekly");
+    const repeat = parseRepeat(opts);
     if (!opts.repeat && [opts.time, opts.remindTime, opts.start, opts.end].some(v => v !== undefined)) {
       throw TodoCueError.validation("--time, --remind-time, --start and --end require --repeat");
     }
@@ -69,8 +70,8 @@ export function registerTaskCommands(program: Command, ctx: Ctx): void {
     if (opts.dueAt) input.dueAt = resolveInstant(opts.dueAt, context);
     if (opts.remind) input.reminderAt = resolveInstant(opts.remind, context);
     if (opts.tz) input.timezone = opts.tz;
-    if (opts.repeat) {
-      input.repeat = opts.repeat === "weekly" ? { kind: "weekly", weekdays: parseWeekdays(opts.weekdays ?? "") } : { kind: "daily" };
+    if (repeat) {
+      input.repeat = repeat;
       if (opts.time) input.scheduledTime = opts.time;
       if (opts.remindTime) input.reminderTime = opts.remindTime;
       if (opts.start) input.startDate = resolveDate(opts.start, context);
@@ -310,6 +311,16 @@ export function registerTaskCommands(program: Command, ctx: Ctx): void {
       if (opts.task) q.taskId = opts.task;
       const [res, context] = await Promise.all([client.listReminders(q), client.context()]);
       print(ctx.out(), res, () => (res.reminders.length ? res.reminders.map((r) => formatReminderLine(r, context.timezone)).join("\n") : "(no reminders)"));
+    });
+
+  program
+    .command("review")
+    .description("one week: what got done, focused time, and what was put off")
+    .option("-d, --date <date>", "any day of that week; default this week")
+    .action(async (opts) => {
+      const client = ctx.client();
+      const review = await client.review(opts.date ? resolveDate(opts.date, await client.context()) : undefined);
+      print(ctx.out(), review, () => formatReview(review));
     });
 
   program

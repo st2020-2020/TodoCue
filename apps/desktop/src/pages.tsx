@@ -42,7 +42,7 @@ import { motionTokens, spring } from "./tokens.js";
 import { pageDirection } from "./motionKit.js";
 import { LatestRequest } from "./model.js";
 import { failureOf } from "./errors.js";
-import { isSubmitChord } from "./platform.js";
+import { isSubmitChord, platform } from "./platform.js";
 import { newPeriodicDraft, type PeriodicDraft } from "./periodicDraft.js";
 export { newPeriodicDraft, type PeriodicDraft } from "./periodicDraft.js";
 import type { NotifyInput } from "./toast.js";
@@ -1108,11 +1108,11 @@ export function PeriodicForm({
               <p className="settings-hint">
                 {(config.followUpMinutes ?? 10) > 0
                   ? zh
-                    ? "最多再提醒 3 次，之后提醒会留在刘海上等你；你离开电脑几分钟，也算休息过。"
-                    : "Up to 3 more times, then it waits on the notch. A few minutes away from the computer counts as a break."
+                    ? platform === "windows" ? "最多再提醒 3 次，之后留在浮条上等你；你离开电脑几分钟，也算休息过。" : "最多再提醒 3 次，之后提醒会留在刘海上等你；你离开电脑几分钟，也算休息过。"
+                    : `Up to 3 more times, then it waits on the ${platform === "windows" ? "edge bar" : "notch"}. A few minutes away from the computer counts as a break.`
                   : zh
-                    ? "不会再次弹出，提醒会留在刘海上等你；你离开电脑几分钟，也算休息过。"
-                    : "It won’t pop up again; it waits on the notch. A few minutes away from the computer counts as a break."}
+                    ? platform === "windows" ? "不会再次弹出，提醒留在浮条上等你；你离开电脑几分钟，也算休息过。" : "不会再次弹出，提醒会留在刘海上等你；你离开电脑几分钟，也算休息过。"
+                    : `It won’t pop up again; it waits on the ${platform === "windows" ? "edge bar" : "notch"}. A few minutes away from the computer counts as a break.`}
               </p>
             </>
           )}

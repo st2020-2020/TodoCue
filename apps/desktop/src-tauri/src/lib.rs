@@ -14,6 +14,8 @@ mod panel_fade;
 mod panel_geometry;
 mod platform;
 mod runtime;
+#[cfg(any(windows, test))]
+mod sound;
 #[cfg(windows)]
 mod selection;
 #[cfg(windows)]

@@ -10,10 +10,13 @@ import {
   batchTarget, batchUpdate, clearPlan, filterInbox, inInbox, inboxRows, moveToInbox,
   staleSelection, unplanned, type InboxFilter, type InboxMode, type InboxRow,
 } from "./inboxModel.js";
+import { Icon } from "./icons.js";
+import { platform } from "./platform.js";
 import { isCompositionKey, QuickAddRequest } from "./quickAdd.js";
 import { RescheduleDialog } from "./RescheduleDialog.js";
 import { SnoozeDialog } from "./SnoozeDialog.js";
 import { snoozeLabel, snoozeTime, snoozeZone } from "./snooze.js";
+import { WindowsBlank } from "./WindowsHome.js";
 import { workspaceRequest, type WorkspaceProps } from "./workspace.js";
 import "./inbox.css";
 
@@ -21,7 +24,7 @@ type InboxProps = WorkspaceProps & { mode: InboxMode };
 
 const priorities = {
   en: { high: "High", medium: "Medium", low: "Low", none: "No priority" },
-  "zh-CN": { high: "高", medium: "中", low: "低", none: "无优先级" },
+  "zh-CN": { high: "紧急", medium: "重要", low: "低", none: "无优先级" },
 };
 const filters: Record<WorkspaceProps["language"], Record<InboxFilter, string>> = {
   en: {
@@ -95,7 +98,7 @@ function taskSummary(task: Task, language: WorkspaceProps["language"], today: st
     plan ?? (inInbox(task) ? en ? "Inbox" : "暂存" : filters[language].unplanned),
     due && `${en ? "Due " : "截止 "}${due}`,
     task.project,
-    task.priority !== "none" && (en ? `${priorities[language][task.priority]} priority` : `${priorities[language][task.priority]}优先级`),
+    task.priority !== "none" && (en ? `${priorities[language][task.priority]} priority` : task.priority === "low" ? "低优先级" : priorities[language][task.priority]),
   ].filter(Boolean).join(" · ");
 }
 
@@ -107,6 +110,7 @@ function InboxPage({ board, language, refresh, openTask, mode }: InboxProps) {
   const en = language === "en";
   const center = mode === "reminders";
   const today = board.context.today;
+  const windows = platform === "windows";
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<InboxFilter>("all");
   const [page, setPage] = useState(0);
@@ -208,6 +212,20 @@ function InboxPage({ board, language, refresh, openTask, mode }: InboxProps) {
     });
   }
 
+  /** One reminder, from its own card. */
+  function answer(row: InboxRow, minutes?: number) {
+    if (blocked || stale) return;
+    const zone = row.task.timezone;
+    const later = minutes === undefined ? null : snoozeTime({ amount: String(minutes), unit: "minutes" }, zone, Date.now());
+    if (later && !("until" in later)) return setError(en ? "Check the reminder time zone." : "请检查提醒时区。");
+    const items = [batchTarget(row.task)];
+    void write(async () => {
+      const result = await applyInboxChange(later ? { action: "snooze", until: later.until, items } : { action: "complete", items });
+      setUndoAction(result.undo);
+      setMessage(later ? `${en ? "Snoozed until" : "已延后至"} ${snoozeLabel(later.until, zone)}` : en ? "Done." : "已完成。");
+    });
+  }
+
   function snooze(until: string) {
     setSnoozing(null);
     void apply({ action: "snooze", until, items: tasks.map(batchTarget) });
@@ -253,14 +271,17 @@ function InboxPage({ board, language, refresh, openTask, mode }: InboxProps) {
         onChange={event => { quick.current.edited(); setTitle(event.target.value); }} />
       <button className="inbox-main" disabled={!title.trim() || busy}>{en ? "Save" : "暂存"}</button>
     </form>}
-    <div className="inbox-line">
+    <div className="inbox-line inbox-search">
+      {windows && <Icon name="search" size={16} />}
       <input type="search" value={search} aria-label={en ? "Search" : "搜索"} disabled={busy}
         placeholder={en ? "Title, project or notes" : "搜索标题、项目或备注"}
         onChange={event => { setSearch(event.target.value); reset(); }} />
-      <button type="button" disabled={busy} onClick={() => { setError(""); reload(); }}>{en ? "Refresh" : "刷新"}</button>
+      <button type="button" disabled={busy} aria-label={en ? "Refresh" : "刷新"} title={windows ? en ? "Refresh" : "刷新" : undefined}
+        onClick={() => { setError(""); reload(); }}>{windows ? <Icon name="repeat" size={16} /> : en ? "Refresh" : "刷新"}</button>
     </div>
-    {mode !== "inbox" && <div className="inbox-line inbox-filters" role="group" aria-label={en ? "Filter" : "筛选"}>
-      {options.map(option => <button key={option} type="button" disabled={busy} aria-pressed={filter === option}
+    {mode !== "inbox" && !(windows && !rows.length) && <div className="inbox-line inbox-filters" role="group" aria-label={en ? "Filter" : "筛选"}>
+      {options.filter(option => option === "all" || option === filter || filterInbox(rows, option).length > 0)
+        .map(option => <button key={option} type="button" disabled={busy} aria-pressed={filter === option}
         onClick={() => { setFilter(option); reset(); }}>
         {filters[language][option]} <span>{filterInbox(rows, option).length}</span>
       </button>)}
@@ -274,7 +295,12 @@ function InboxPage({ board, language, refresh, openTask, mode }: InboxProps) {
     </div>}
     {stale && <p role="alert">{en ? "Selection changed elsewhere. Clear it and select again." : "已选任务或提醒发生变化，请清空选择后重新勾选。"}</p>}
     {loading && !reminders.length && <p role="status">{en ? "Loading…" : "加载中…"}</p>}
-    {!matches.length && !loading && !readError && <p className="inbox-empty">{search || filter !== "all"
+    {windows && !matches.length && !loading && !readError && (search || filter !== "all"
+      ? <WindowsBlank heading="h2" icon="search" title={en ? "No matching tasks" : "没有符合条件的任务"} hint={en ? "Try another word or filter." : "换个关键词或筛选试试。"} />
+      : center ? <WindowsBlank heading="h2" icon="bell" title={en ? "Nothing to remind you of" : "没有等着处理的提醒"} hint={en ? "Give a task a time and the edge bar calls you." : "给待办设个时间，到点会在悬浮条上叫你。"} />
+      : mode === "inbox" ? <WindowsBlank heading="h2" icon="tray" title={en ? "Inbox is empty" : "暂存箱是空的"} hint={en ? "Jot an idea down above." : "想到什么，先在上面记一笔。"} />
+      : <WindowsBlank heading="h2" icon="check" title={en ? "No open tasks" : "没有未完成的任务"} />)}
+    {!windows && !matches.length && !loading && !readError && <p className="inbox-empty">{search || filter !== "all"
       ? en ? "No matching tasks." : "没有符合条件的任务。"
       : center ? en ? "No reminders to handle." : "暂无待处理提醒。"
       : mode === "inbox" ? en ? "Inbox is empty." : "暂存箱是空的。" : en ? "No open tasks." : "暂无未完成任务。"}</p>}
@@ -327,6 +353,11 @@ function InboxPage({ board, language, refresh, openTask, mode }: InboxProps) {
             <span>{taskSummary(task, language, today)}</span>
             {reminder?.lastError && <span className="inbox-failure">{reminder.lastError}</span>}
           </button>
+          {windows && center && <div className="inbox-answers">
+            <button type="button" className="inbox-main" disabled={blocked || stale} onClick={() => answer(row)}><Icon name="check" size={14} />{en ? "Done" : "完成"}</button>
+            <button type="button" disabled={blocked || stale} onClick={() => answer(row, 10)}>{en ? "In 10 min" : "10 分钟后"}</button>
+            <button type="button" disabled={blocked || stale} onClick={() => answer(row, 60)}>{en ? "In 1 hour" : "1 小时后"}</button>
+          </div>}
         </li>;
       })}
     </ul>

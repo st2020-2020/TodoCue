@@ -31,7 +31,7 @@ function commands(): TaskMenuCommands {
     cancel: vi.fn(), skip: vi.fn(), reopen: vi.fn(), requestDelete: vi.fn(),
   };
 }
-const ids = (items: MenuItem[]) => items.map((item) => (item.kind === "separator" ? "-" : item.id));
+const ids = (items: MenuItem[]) => items.map((item) => (item.kind === "item" ? item.id : "-"));
 const entries = (items: MenuItem[]) => items.filter((item): item is Extract<MenuItem, { kind: "item" }> => item.kind === "item");
 
 describe("taskMenuItems mirrors the native TaskContextMenu across its state matrix", () => {
@@ -70,11 +70,20 @@ describe("taskMenuItems mirrors the native TaskContextMenu across its state matr
     expect(run.reopen).not.toHaveBeenCalled();
   });
 
+  it("offers any other moment where the window has the menu for it", () => {
+    const run = { ...commands(), postpone: vi.fn() };
+    const items = entries(taskMenuItems(task(), { language: "zh-CN", online: true, commands: run }));
+    expect(items.map((item) => item.id).slice(1, 4)).toEqual(["snooze", "tomorrow", "postpone"]);
+    expect(items[3]).toMatchObject({ label: "推迟到…", accessKey: "P" });
+    items[3]!.onSelect();
+    expect(run.postpone).toHaveBeenCalledWith(task());
+  });
+
   it("uses the native client's wording, with \"won't do\" for cancel, in both languages", () => {
     const labels = (language: string) =>
       entries(taskMenuItems(task({ seriesId: "s" }), { language, online: true, commands: commands() })).map((item) => item.label);
-    expect(labels("zh-CN")).toEqual(["完成", "稍后提醒 10 分钟", "改期到明天", "编辑…", "不做了", "跳过本次", "删除…"]);
-    expect(labels("en")).toEqual(["Done", "Snooze for 10 minutes", "Move to tomorrow", "Edit…", "Won't do", "Skip this occurrence", "Delete…"]);
+    expect(labels("zh-CN")).toEqual(["完成", "稍后提醒 10 分钟", "推迟到明天", "编辑…", "不做了", "跳过本次", "删除…"]);
+    expect(labels("en")).toEqual(["Done", "Snooze for 10 minutes", "Put off until tomorrow", "Edit…", "Won't do", "Skip this occurrence", "Delete…"]);
   });
 
   it("gives every item a distinct one-key accelerator and shows it", () => {

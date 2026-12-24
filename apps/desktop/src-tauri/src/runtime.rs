@@ -92,42 +92,27 @@ fn setup_stamp(resources: &std::path::Path) -> String {
     json!({
         "resources": dunce::simplified(resources).to_string_lossy(),
         "version": env!("CARGO_PKG_VERSION"),
+        // Versions before this field set up a Node runtime under the same version number.
+        "runtime": "native",
     })
     .to_string()
 }
 
-/// Whether launch can skip setup. Setup starts Node, PowerShell and schtasks, which takes seconds
-/// on a slow PC and competes with the panel's first load; it only needs to run again when this
-/// install (or its version) has not set the data directory up yet, or its background host is not
-/// running. Anything this misses is caught by the automatic retry while offline (`RETRY_FIRST`).
+/// Whether launch can skip setup: this install, at this version, has set the data directory up and
+/// its background runtime is running. Anything this misses is caught by the automatic retry while
+/// offline (`RETRY_FIRST`).
 #[cfg_attr(not(windows), allow(dead_code))]
-fn launch_set_up(
-    resources: &std::path::Path,
-    home: &std::path::Path,
-    running: impl Fn(u32) -> bool,
-) -> bool {
-    #[derive(Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Hosted {
-        pid: u32,
-        windows_host_pid: Option<u32>,
-        #[serde(default)]
-        windows_sleeping: bool,
-    }
-    if std::fs::read_to_string(home.join(SETUP_STAMP)).ok() != Some(setup_stamp(resources))
-        || !home.join("windows-runtime.json").is_file()
-    {
-        return false;
-    }
-    std::fs::read(home.join("connection.json"))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<Hosted>(&bytes).ok())
-        .and_then(|hosted| {
-            hosted
-                .windows_host_pid
-                .or(hosted.windows_sleeping.then_some(hosted.pid))
-        })
-        .is_some_and(running)
+fn launch_set_up(resources: &std::path::Path, home: &std::path::Path, running: impl Fn() -> bool) -> bool {
+    std::fs::read_to_string(home.join(SETUP_STAMP)).ok() == Some(setup_stamp(resources))
+        && home.join("windows-runtime.json").is_file()
+        // Setup also removes what an upgrade could not because it was in use (see `todocue-service`).
+        && !resources.join("runtime").join("bin").join("node.exe").exists()
+        && running()
+}
+
+/// The installed app next to `resources`, rather than a build folder.
+fn packaged(resources: &std::path::Path) -> bool {
+    resources.join(if cfg!(windows) { "skills" } else { "runtime" }).exists()
 }
 
 #[derive(Clone, Default, Serialize)]
@@ -218,6 +203,8 @@ pub fn validate_path(path: &str) -> Result<(), String> {
         "checklists",
         "activity",
         "agent-review",
+        "review",
+        "phone",
     ];
     if !allowed.contains(
         &path
@@ -282,7 +269,7 @@ impl Runtime {
         resources: PathBuf,
     ) -> Result<(), String> {
         #[cfg(windows)]
-        if launch_set_up(&resources, &self.home, process_running) {
+        if launch_set_up(&resources, &self.home, || todocue_service::running(&self.home)) {
             *self.resources.lock().await = Some(resources);
             return Ok(());
         }
@@ -294,7 +281,7 @@ impl Runtime {
         let _guard = self.bootstrap.lock().await;
         *self.resources.lock().await = Some(resources.clone());
         // A development host can use desktop:dev's external runtime.
-        if cfg!(debug_assertions) && !resources.join("runtime").exists() {
+        if cfg!(debug_assertions) && !packaged(&resources) {
             return Ok(());
         }
         let home = self.home.clone();
@@ -626,47 +613,46 @@ impl Runtime {
     }
 }
 
+/// Windows: the background runtime is a program of its own; see `crates/todocue-service`.
+#[cfg(windows)]
+fn set_up(resources: &std::path::Path, home: &std::path::Path) -> Result<(), String> {
+    // Tauri's resource_dir is canonical (\\?\C:\...), which a scheduled task does not accept.
+    todocue_service::Install::new(dunce::simplified(resources), home).bootstrap().map(|_| ())
+}
+/// macOS: the packaged Node runtime sets itself up.
+#[cfg(not(windows))]
+fn set_up(resources: &std::path::Path, home: &std::path::Path) -> Result<(), String> {
+    let runtime = resources.join("runtime");
+    let node = runtime.join("bin/node");
+    if !node.is_file() {
+        return Err(format!(
+            "Packaged runtime missing: {}. Reinstall TodoCue.",
+            node.display()
+        ));
+    }
+    let mut command = std::process::Command::new(&node);
+    command
+        .arg(runtime.join("packages/cli/dist/index.js"))
+        .arg("--home")
+        .arg(home)
+        .arg("--json")
+        .arg("bootstrap")
+        // Explorer's working directory can be a protected system directory.
+        .current_dir(&runtime);
+    let output = command.output().map_err(|error| error.to_string())?;
+    if output.status.success() {
+        return Ok(());
+    }
+    Err(format!(
+        "Runtime setup failed ({}): {}{}",
+        output.status,
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    ))
+}
+
 fn bootstrap_runtime(resources: &std::path::Path, home: &std::path::Path) -> Result<(), String> {
-    // Tauri's resource_dir is canonicalized (\\?\C:\... on Windows).
-    // Node 26 rejects a verbatim main-module path with EISDIR while resolving C:.
-    let runtime = dunce::simplified(resources).join("runtime");
-    let node = runtime.join(if cfg!(windows) {
-        "bin/node.exe"
-    } else {
-        "bin/node"
-    });
-    let result = (|| {
-        if !node.is_file() {
-            return Err(format!(
-                "Packaged runtime missing: {}. Reinstall TodoCue.",
-                node.display()
-            ));
-        }
-        let mut command = std::process::Command::new(&node);
-        command
-            .arg(runtime.join("packages/cli/dist/index.js"))
-            .arg("--home")
-            .arg(home)
-            .arg("--json")
-            .arg("bootstrap")
-            // Explorer's working directory can be a protected system directory.
-            .current_dir(&runtime);
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            command.creation_flags(0x08000000);
-        }
-        let output = command.output().map_err(|error| error.to_string())?;
-        if output.status.success() {
-            return Ok(());
-        }
-        Err(format!(
-            "Runtime setup failed ({}): {}{}",
-            output.status,
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        ))
-    })();
+    let result = set_up(resources, home);
     let logs = home.join("logs");
     if std::fs::create_dir_all(&logs).is_ok() {
         let message = result
@@ -725,46 +711,11 @@ mod tests {
     use super::*;
     #[cfg(windows)]
     #[test]
-    fn node_bootstraps_from_tauris_verbatim_resource_path() {
-        let root = std::env::temp_dir().join(format!(
-            "todocue-node-资源 with spaces-{}",
-            std::process::id()
-        ));
-        let resources = root.join("app");
-        let runtime = resources.join("runtime");
-        std::fs::create_dir_all(runtime.join("bin")).unwrap();
-        std::fs::create_dir_all(runtime.join("packages/cli/dist")).unwrap();
-        let node = std::process::Command::new("node")
-            .args(["-p", "process.execPath"])
-            .output()
-            .expect("Node 24+ is required");
-        assert!(node.status.success());
-        std::fs::copy(
-            String::from_utf8(node.stdout).unwrap().trim(),
-            runtime.join("bin/node.exe"),
-        )
-        .unwrap();
-        std::fs::write(
-            runtime.join("packages/cli/dist/index.js"),
-            r#"
-            const assert = require('node:assert/strict');
-            assert.equal(process.argv[2], '--home');
-            assert.equal(process.argv[4], '--json');
-            assert.equal(process.argv[5], 'bootstrap');
-            assert.equal(require('node:path').basename(process.cwd()), 'runtime');
-            console.log(JSON.stringify({ running: true }));
-        "#,
-        )
-        .unwrap();
-        let canonical = std::fs::canonicalize(&resources).unwrap();
-        assert!(canonical.to_string_lossy().starts_with(r"\\?\"));
-        let home = root.join("data home");
-        bootstrap_runtime(&canonical, &home).unwrap();
-        assert_eq!(
-            std::fs::read_to_string(home.join("logs/desktop-bootstrap.log")).unwrap(),
-            "Runtime setup succeeded"
-        );
-        std::fs::remove_dir_all(root).unwrap();
+    fn the_service_gets_plain_paths_from_tauris_verbatim_ones() {
+        let app = std::env::temp_dir().canonicalize().unwrap();
+        assert!(app.to_string_lossy().starts_with(r"\\?\"));
+        let install = todocue_service::Install::new(dunce::simplified(&app), &app);
+        assert!(!install.app.to_string_lossy().starts_with(r"\\?\"));
     }
     #[test]
     fn missing_packaged_runtime_is_reported_and_logged_instead_of_silently_skipped() {
@@ -779,6 +730,7 @@ mod tests {
         );
         std::fs::remove_dir_all(root).unwrap();
     }
+    #[cfg(not(windows))]
     #[test]
     fn failed_setup_preserves_the_process_error_in_the_diagnostic_log() {
         let root =
@@ -786,11 +738,7 @@ mod tests {
         let runtime = root.join("app/runtime");
         std::fs::create_dir_all(runtime.join("bin")).unwrap();
         // A test executable rejects the CLI flags, exercising the real subprocess failure path.
-        let node = runtime.join(if cfg!(windows) {
-            "bin/node.exe"
-        } else {
-            "bin/node"
-        });
+        let node = runtime.join("bin/node");
         std::fs::copy(std::env::current_exe().unwrap(), node).unwrap();
         let home = root.join("data");
         let message = bootstrap_runtime(&root.join("app"), &home).unwrap_err();
@@ -872,28 +820,26 @@ mod tests {
     }
 
     #[test]
-    fn launch_skips_setup_only_for_this_install_with_its_host_running() {
+    fn launch_skips_setup_only_for_this_install_with_its_runtime_running() {
         let root = std::env::temp_dir().join(format!("todocue-launch-{}", std::process::id()));
         let (resources, home) = (root.join("app"), root.join("home"));
         std::fs::create_dir_all(&home).unwrap();
-        let alive = |pid: u32| pid == 7;
-        let connection = |body: &str| std::fs::write(home.join("connection.json"), body).unwrap();
-        connection(r#"{"pid":3,"windowsHostPid":7}"#);
         std::fs::write(home.join("windows-runtime.json"), "{}").unwrap();
-        assert!(!launch_set_up(&resources, &home, alive), "never set up");
-        std::fs::write(home.join(SETUP_STAMP), setup_stamp(&root.join("other"))).unwrap();
-        assert!(!launch_set_up(&resources, &home, alive), "another install");
-        std::fs::write(home.join(SETUP_STAMP), setup_stamp(&resources)).unwrap();
-        assert!(launch_set_up(&resources, &home, alive), "awake host");
-        connection(r#"{"pid":7,"windowsSleeping":true}"#);
-        assert!(launch_set_up(&resources, &home, alive), "sleeping host");
-        connection(r#"{"pid":7}"#);
-        assert!(!launch_set_up(&resources, &home, alive), "no host");
-        connection(r#"{"pid":3,"windowsHostPid":8}"#);
-        assert!(!launch_set_up(&resources, &home, alive), "host gone");
+        let stamp = |text: String| std::fs::write(home.join(SETUP_STAMP), text).unwrap();
+        assert!(!launch_set_up(&resources, &home, || true), "never set up");
+        stamp(setup_stamp(&root.join("other")));
+        assert!(!launch_set_up(&resources, &home, || true), "another install");
+        stamp(setup_stamp(&resources).replace("native", "node"));
+        assert!(!launch_set_up(&resources, &home, || true), "set up for the Node runtime");
+        stamp(setup_stamp(&resources));
+        assert!(launch_set_up(&resources, &home, || true));
+        assert!(!launch_set_up(&resources, &home, || false), "not running");
+        std::fs::create_dir_all(resources.join("runtime/bin")).unwrap();
+        std::fs::write(resources.join("runtime/bin/node.exe"), "").unwrap();
+        assert!(!launch_set_up(&resources, &home, || true), "the old runtime is still there");
+        std::fs::remove_dir_all(resources.join("runtime")).unwrap();
         std::fs::remove_file(home.join("windows-runtime.json")).unwrap();
-        connection(r#"{"pid":3,"windowsHostPid":7}"#);
-        assert!(!launch_set_up(&resources, &home, alive), "service removed");
+        assert!(!launch_set_up(&resources, &home, || true), "service removed");
         std::fs::remove_dir_all(root).unwrap();
     }
 

@@ -32,20 +32,23 @@ import { afterTaskDeleted, removeTolerantly } from "./deletion.js";
 import { latestTask as latestOf } from "./taskLookup.js";
 import { returnFocusTarget } from "./menuModel.js";
 import { useToasts } from "./useToasts.js";
-import { NotFoundPage, NotificationBadge } from "./states.js";
+import { NotFoundPage, NotificationBadge, NotificationStrip } from "./states.js";
 import { useNotificationHealth } from "./useNotificationHealth.js";
 import { isTool, PageBoundary, Toolbox } from "./Toolbox.js";
 import { needsPanelFocus, panelVisibility, watchPanelBlur, type PanelRoute as Route } from "./panelVisibility.js";
 import { isSmartCapture } from "./captureParser.js";
 import { RescheduleDialog } from "./RescheduleDialog.js";
+import { PostponeDialog } from "./PostponeDialog.js";
+import { isStuck, postponeMessage, postponePatch, unplanPatch, type PostponeTarget } from "./postpone.js";
+import { RethinkDialog, type Rethink } from "./RethinkDialog.js";
 import { useContextMenu, type MenuAnchor } from "./ContextMenu.js";
-import { delegateCommands, taskMenuItems, type TaskMenuCommands } from "./taskMenu.js";
+import { delegateCommands, postponeMenuItems, taskMenuItems, type TaskMenuCommands } from "./taskMenu.js";
 import { taskCommands } from "./taskCommands.js";
 import { Detail } from "./Detail.js";
 import { afterSave, composerDraft, newDraft, type TaskDraft } from "./drafts.js";
 import { Icon } from "./icons.js";
 import { EdgePreviewButton } from "./EdgePreviewButton.js";
-import { quickPlan } from "./WindowsHome.js";
+import { quickPlan, WindowsDay } from "./WindowsHome.js";
 import type { CalendarState } from "./pages.js";
 import { newPeriodicDraft, type PeriodicDraft } from "./periodicDraft.js";
 import { rescheduleUndo, shiftDate } from "./dates.js";
@@ -59,7 +62,7 @@ import { usePanelShortcuts } from "./PanelShortcuts.js";
 import { DragCard, usePanelDrag } from "./PanelDrag.js";
 import { DeleteConfirmation, PastDeadlineConfirmation } from "./PanelDialogs.js";
 import { isStarting } from "./boardFeed.js";
-import { PanelHeader, PanelHeaderMenu } from "./PanelHeader.js";
+import { PageHeading, PanelHeader, PanelHeaderMenu } from "./PanelHeader.js";
 import { PanelQuickAdd, useQuickAdd } from "./PanelQuickAdd.js";
 import { PanelNext, PanelTaskList, type RowActions } from "./PanelTaskList.js";
 import { panelGroups } from "./PanelGroups.js";
@@ -103,6 +106,7 @@ export function Panel() {
   });
   const [completedQuery, setCompletedQuery] = useState("");
   const listScroll = useRef<HTMLDivElement>(null);
+  const scrolled = useRef(false);
   const [retrying, setRetrying] = useState(false);
   const [periodicDraft, setPeriodicDraft] = useState<PeriodicDraft>(() =>
     newPeriodicDraft(),
@@ -166,6 +170,9 @@ export function Panel() {
   });
   const [captureSeed, setCaptureSeed] = useState({ text: "", quick: false });
   const [pendingReschedule, setPendingReschedule] = useState<{ task: Task; date: string; locked?: boolean } | null>(null);
+  /** The task whose new day is being picked from the calendar. */
+  const [postponing, setPostponing] = useState<Task | null>(null);
+  const [rethinking, setRethinking] = useState<Task | null>(null);
   const [selected, setSelected] = useState<Task | undefined>();
   const [draft, setDraft] = useState<TaskDraft>(() => newDraft());
   const [finishing, setFinishing] = useState<Set<string>>(new Set());
@@ -208,8 +215,10 @@ export function Panel() {
   const viewDirection = tabDirection(previousView.current, view);
   useEffect(() => {
     previousView.current = view;
-    // Each tab starts at its top, as it did when every tab had its own scroller.
-    listScroll.current?.scrollTo({ top: 0 });
+    // Each tab starts at its top, as it did when every tab had its own scroller. Asking the list to
+    // scroll makes the browser lay everything out on the spot, so only when it was scrolled.
+    if (scrolled.current) listScroll.current?.scrollTo({ top: 0 });
+    scrolled.current = false;
   }, [view]);
   useEffect(() => {
     void loadSettings()
@@ -248,7 +257,7 @@ export function Panel() {
     pinned: panelPinned,
     busy: !!(saving || moving || retrying || pendingTarget || taskDrag.drag || finishing.size),
     hasInput: !!(search || quick || quickDate || drafts.current.size || periodicDrafts.current.size),
-    hasOverlay: !!(pendingMove || pendingReschedule || pendingDelete || conflict || menuOpen || contextMenu.isOpen || toast),
+    hasOverlay: !!(pendingMove || pendingReschedule || postponing || rethinking || pendingDelete || conflict || menuOpen || contextMenu.isOpen || toast),
   });
   useEffect(() => {
     if (native && platform === "windows") void invoke("panel_idle", { releasable }).catch(() => {});
@@ -275,7 +284,7 @@ export function Panel() {
         }
       } else if (pendingTarget.kind === "reschedule" && pendingTarget.id) {
         const { task } = await client.getTask(pendingTarget.id);
-        if (!stopped) setPendingReschedule({ task, date: shiftDate(planToday, 1) });
+        if (!stopped) setPostponing(task);
       } else if (pendingTarget.kind === "new_task") {
         edit(undefined, undefined, false, false);
       } else if (pendingTarget.kind === "new_periodic") {
@@ -497,12 +506,12 @@ export function Panel() {
     language: settings.language,
     drag: taskDrag.drag,
     // The "next" card already is that task's row; listing it again below read as a duplicate.
-    exclude: platform !== "windows" && view === "today" ? next?.id : undefined,
+    exclude: view === "today" ? next?.id : undefined,
   });
   const completed = board?.today.completed.length ?? 0;
   const windowsHome = platform === "windows" && route === "list";
   const smartQuick = windowsHome && !!quick.trim() && isSmartCapture(quick);
-  const showNext = view === "today" && next && (platform !== "windows" || !board?.today.items.some(item => item.task.id === next.id));
+  const showNext = view === "today" && next;
   useEffect(() => {
     // What changed since the saved board did not happen in front of anyone.
     if (stale) return;
@@ -539,7 +548,8 @@ export function Panel() {
   const addDate =
     route === "calendar" ? calendarState.selected : board?.context.today;
   async function complete(task: Task, feedbackDone = false) {
-    if (!connection.online || saving || finishingRef.current.has(task.id))
+    // Not held back by another write: each completion carries its own version.
+    if (!connection.online || finishingRef.current.has(task.id))
       return false;
     setError(null);
     finishingRef.current.add(task.id);
@@ -579,16 +589,69 @@ export function Panel() {
         await taskCommands.snooze(latestTask(task));
         notify({ message: t("panelSnoozed") });
       }),
-    tomorrow: (task) => setPendingReschedule({ task: latestTask(task), date: shiftDate(planToday, 1) }),
+    tomorrow: (task) => void postponeTo(task, { date: shiftDate(planToday, 1) }),
+    // In place of the menu it was picked from, or beside the row the key was pressed on.
+    postpone: (task) => openPostpone(task, menuAnchor.current ?? rowAnchor(task)),
     edit: (task) => edit(latestTask(task)),
     cancel: (task) => void run(() => taskCommands.cancel(latestTask(task))),
     skip: (task) => void run(() => taskCommands.skip(latestTask(task))),
     requestDelete: (task) => requestDelete(latestTask(task)),
   };
+  /** Put it off: written at once, with the way back in the toast. */
+  function postponeTo(task: Task, target: PostponeTarget) {
+    return write(task, (before) => postponePatch(before, target, planToday),
+      (before) => postponeMessage(before, target, planToday, settings.language));
+  }
+  function write(task: Task, patch: (before: Task) => Parameters<typeof client.updateTask>[1], message: (before: Task) => string) {
+    return run(async () => {
+      const before = latestTask(task);
+      const { task: after } = await client.updateTask(before.id, patch(before));
+      setPostponing(null);
+      setSelected((current) => current?.id === after.id ? after : current);
+      const again = isStuck(after) && (after.deferrals ?? 0) > (before.deferrals ?? 0);
+      notify({
+        message: again ? p.putOffAgain(message(before), after.deferrals!) : message(before),
+        undo: rescheduleUndo(before, after), ...(again ? { rethink: after } : {}),
+      });
+    });
+  }
+  function rethink(task: Task, way: Rethink) {
+    setRethinking(null);
+    if (way === "split") {
+      navigate("checklists");
+      setSelected(latestTask(task));
+    } else if (way === "time") setPostponing(latestTask(task));
+    else if (way === "unplan") void write(task, unplanPatch, () => t("unplanned"));
+    else void run(async () => {
+      const { task: after } = await taskCommands.cancel(latestTask(task));
+      if (route === "detail") back();
+      notify({ message: t("letGo"), undo: { kind: "reopen", taskId: after.id, version: after.version } });
+    });
+  }
+  function openPostpone(picked: Task, anchor: MenuAnchor) {
+    const task = latestTask(picked);
+    menuReturnFocus.current = anchor.returnFocus ?? null;
+    contextMenu.open(anchor, postponeMenuItems(task, {
+      language: settings.language, today: planToday,
+      disabled: !connection.online || saving || finishingRef.current.has(task.id),
+      onPick: (choice) => void postponeTo(task, choice.target),
+      onCustom: () => setPostponing(latestTask(task)),
+      onUnplan: () => void write(task, unplanPatch, () => t("unplanned")),
+      onSkip: () => stableMenuCommands.skip(task),
+    }), task.title);
+  }
   const menuCommandsRef = useRef(menuCommands);
   menuCommandsRef.current = menuCommands;
   const [stableMenuCommands] = useState(() => delegateCommands(() => menuCommandsRef.current));
   const menuReturnFocus = useRef<HTMLElement | null>(null);
+  /** Where the row menu that is open was opened. */
+  const menuAnchor = useRef<MenuAnchor | null>(null);
+  if (!contextMenu.isOpen) menuAnchor.current = null;
+  function rowAnchor(task: Task): MenuAnchor {
+    const row = document.querySelector<HTMLElement>(`[data-task-id="${CSS.escape(task.id)}"]`);
+    const box = row?.getBoundingClientRect();
+    return { x: (box?.left ?? 0) + 48, y: (box?.bottom ?? 0) + 2, source: "keyboard", returnFocus: row?.querySelector<HTMLElement>(".task-text") };
+  }
   function openTaskMenu(task: Task, anchor: MenuAnchor) {
     // A pointer-opened menu has no focused row to give focus back to; use the row's own button.
     const rowButton = document.querySelector<HTMLElement>(
@@ -596,6 +659,7 @@ export function Panel() {
     );
     const returnFocus = returnFocusTarget(anchor.returnFocus, rowButton, document.body);
     menuReturnFocus.current = returnFocus;
+    menuAnchor.current = { ...anchor, returnFocus };
     contextMenu.open(
       { ...anchor, returnFocus },
       taskMenuItems(task, {
@@ -607,7 +671,8 @@ export function Panel() {
       task.title,
     );
   }
-  const rowActions: RowActions = { openTask, openTaskMenu, complete };
+  const rowActions: RowActions = { openTask, openTaskMenu, complete,
+    postpone: openPostpone };
   // Single-key list control, installed once; everything it touches is read when the key is pressed.
   const listKeyState = useRef({ route, triage, keyCard, setView, focusQuickAdd: () => quickAdd.input.current?.focus() });
   listKeyState.current = { route, triage, keyCard, setView, focusQuickAdd: () => quickAdd.input.current?.focus() };
@@ -631,7 +696,8 @@ export function Panel() {
         const snapshot = boardRef.current;
         const task = id && [...(snapshot?.all ?? []), ...(snapshot?.today.completed ?? [])].find((item) => item.id === id);
         if (!task) return;
-        if (intent.action === "complete") void (task.status === "todo" ? complete(task, true) : stableMenuCommands.reopen(task));
+        if (intent.action === "postpone") openPostpone(task, rowAnchor(task));
+        else if (intent.action === "complete") void (task.status === "todo" ? complete(task, true) : stableMenuCommands.reopen(task));
         else if (task.status === "todo" || intent.action === "edit" || intent.action === "requestDelete") stableMenuCommands[intent.action](task);
       }
       event.preventDefault();
@@ -752,6 +818,14 @@ export function Panel() {
           onCancel={closeDelete}
         />
       )}
+      {postponing && (
+        <PostponeDialog task={postponing} today={planToday} language={settings.language} disabled={saving || !connection.online}
+          onCancel={() => setPostponing(null)} onConfirm={(target) => void postponeTo(postponing, target)} />
+      )}
+      {rethinking && (
+        <RethinkDialog task={rethinking} language={settings.language} disabled={saving || !connection.online}
+          onCancel={() => setRethinking(null)} onChoose={(way) => rethink(rethinking, way)} />
+      )}
       {pendingReschedule && (
         <RescheduleDialog tasks={[pendingReschedule.task]} date={pendingReschedule.date} dateLocked={pendingReschedule.locked}
           language={settings.language} disabled={saving || !connection.online} onCancel={() => setPendingReschedule(null)}
@@ -803,7 +877,6 @@ export function Panel() {
         editingPeriodic={!!periodicDraft.original}
         editingTask={!!selected}
         connection={connection}
-        syncing={stale && (connection.online || isStarting(connection))}
         retrying={retrying}
         onRetry={() => {
           setRetrying(true);
@@ -817,6 +890,16 @@ export function Panel() {
       {menuOpen && (
         <PanelHeaderMenu
           key="menu"
+          extra={platform === "windows" && <>
+            <button onClick={() => { navigate("reminders"); setMenuOpen(false); }}>
+              <Icon name="bell" />{t("remindersCenter")}
+            </button>
+            <EdgePreviewButton settings={settings} disabled={saving} onShown={() => setMenuOpen(false)} onEnable={async () => {
+              const next = { ...settings, notchEnabled: true };
+              await saveSettings(next);
+              setSettings(next);
+            }} />
+          </>}
           reduced={!!reduced}
           language={settings.language}
           online={connection.online}
@@ -845,11 +928,15 @@ export function Panel() {
             depth={history.current.length}
             reveal={route === "list" ? undefined : pageReveal}
           >
+            {/* A task's title, being read or written, is that page's heading; settings name each tab. */}
+            {platform === "windows" && !["list", "detail", "form", "settings"].includes(route) && (
+              <PageHeading route={route} language={settings.language} editingPeriodic={!!periodicDraft.original} editingTask={!!selected} />
+            )}
             <PageBoundary language={settings.language}>
             <Suspense fallback={<p role="status" className="tool-status">{t("loading")}</p>}>
             {isTool(route) && (board ? <Toolbox tool={route} board={board} task={selected} language={settings.language}
               openTask={openTask} startFocus={startFocus} refresh={refresh} initialText={captureSeed.text}
-              onTool={name => name === "capture" ? beginCapture("") : navigate(name)}
+              onTool={name => name === "capture" ? beginCapture("") : navigate(name)} onRethink={setRethinking}
               onDone={() => {
                 if (captureSeed.quick) { quickAdd.clear(); quickAdd.request.current.edited(); }
                 setCaptureSeed({ text: "", quick: false });
@@ -880,9 +967,14 @@ export function Panel() {
                     onError={setError}
                   />
                 )}
-                {windowsHome && quickForm}
+                {windowsHome && (
+                  <WindowsDay language={settings.language} tasks={board?.all} context={board?.context} count={board?.today.items.length ?? 0} completed={completed}
+                    online={connection.online || isStarting(connection)} syncing={stale && (connection.online || isStarting(connection))}
+                    onCompleted={() => navigate("completed")} onReminders={() => navigate("reminders")} />
+                )}
                 {route === "list" && (
-                  <motion.div layoutScroll className="list-scroll" ref={listScroll}>
+                  <motion.div layoutScroll className="list-scroll" ref={listScroll}
+                    onScroll={() => { scrolled.current = true; }}>
                     {moving && (
                       <div className="list-hint" role="status">
                         {t("savingMove")}
@@ -937,6 +1029,7 @@ export function Panel() {
                       groups={groups}
                       visibleCount={visibleCount}
                       hasNext={!!next}
+                      nextId={next?.id}
                       completed={completed}
                       search={search}
                       onSearch={setSearch}
@@ -955,7 +1048,9 @@ export function Panel() {
                       notify={notify}
                       onFocusQuickAdd={() => quickAdd.input.current?.focus()}
                       onViewCompleted={() => navigate("completed")}
-                      triageOffer={triageOffer ? leftovers(board).length : 0}
+                      onTomorrow={() => setView("upcoming")}
+                      // Not for the one task already in large type at the top.
+                      triageOffer={triageOffer ? leftovers(board).filter((task) => platform !== "windows" || task.id !== next?.id).length : 0}
                       onTriage={(kind) => setTriage({ kind, tasks: kind === "morning" ? leftovers(board) : overdueTasks(board) })}
                       onTriageAllToday={() => void allLeftoversToday()}
                       onTriageDismiss={() => finishTriage("morning", 0)}
@@ -970,23 +1065,13 @@ export function Panel() {
                     />
                   </motion.div>
                 )}
-                {!windowsHome && quickForm}
-                {windowsHome && (
-                  <footer className="desktop-controls">
-                    <EdgePreviewButton settings={settings} disabled={saving} onEnable={async () => {
-                      const next = { ...settings, notchEnabled: true };
-                      await saveSettings(next);
-                      setSettings(next);
-                    }} />
-                    <button type="button" onClick={() => navigate("reminders")}>
-                      <Icon name="bell" size={16} />{t("remindersCenter")}
-                    </button>
-                    {health.banner && (
-                      <NotificationBadge banner={health.banner} busy={health.busy} reduced={!!reduced}
-                        language={settings.language} placement="up" onAction={(type) => void health.run(type)} />
-                    )}
+                {windowsHome && health.banner && (
+                  <footer className="win-notice">
+                    <NotificationStrip banner={health.banner} busy={health.busy} reduced={!!reduced}
+                      language={settings.language} placement="up" onAction={(type) => void health.run(type)} />
                   </footer>
                 )}
+                {quickForm}
               </>
             )}
             {route === "completed" && (
@@ -1106,6 +1191,8 @@ export function Panel() {
                   deleteTrigger.current = document.querySelector<HTMLElement>(".detail-more summary");
                   setPendingDelete(task);
                 }}
+                onPostpone={openPostpone}
+                onRethink={setRethinking}
                 onChanged={refresh}
                 onError={setError}
               />
@@ -1190,6 +1277,7 @@ export function Panel() {
                 online={connection.online}
                 onError={setError}
                 onReconnect={reconnect}
+                onTool={navigate}
               />
             )}
             </Suspense>
@@ -1198,7 +1286,8 @@ export function Panel() {
         </AnimatePresence>
       </div>
       <AnimatePresence>
-        {dayClear && board && (
+        {/* The empty Today page on Windows says the same, larger. */}
+        {dayClear && board && !(platform === "windows" && route === "list" && view === "today") && (
           <DayClear key="clear" completed={board.today.completed.length} language={settings.language} reduced={!!reduced}
             onDone={() => setDayClear(false)} />
         )}
@@ -1229,6 +1318,7 @@ export function Panel() {
         language={settings.language}
         undoDisabled={!connection.online || saving || !!taskDrag.drag}
         onUndo={(action) => void undoAction(action)}
+        onRethink={setRethinking}
         onDismiss={dismiss}
       />
       {contextMenu.node}

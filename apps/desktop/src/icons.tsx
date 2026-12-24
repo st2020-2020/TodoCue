@@ -1,6 +1,11 @@
 import type { CSSProperties } from "react";
+import { platform } from "./platform.js";
 export type IconName =
   | "sun"
+  | "layers"
+  | "alarm"
+  | "moon"
+  | "leaf"
   | "list"
   | "tools"
   | "calendar"
@@ -37,6 +42,10 @@ export type IconName =
   | "tray";
 const paths: Record<IconName, string> = {
   sun: "M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5",
+  layers: "M12 4l8 4-8 4-8-4zM4 12l8 4 8-4M4 16l8 4 8-4",
+  alarm: "M12 6a7 7 0 1 0 0 14 7 7 0 0 0 0-14M12 9.5V13l2.5 1.5M4.5 5.8L7 3.7M19.5 5.8L17 3.7",
+  moon: "M19.5 14.2A8 8 0 0 1 9.8 4.5a8 8 0 1 0 9.7 9.7Z",
+  leaf: "M9 19c6.5 0 11-4.5 11-14C10.5 5 5.5 8.5 5.5 14.5 5.5 17 7 19 9 19zM4 21c1.5-4.5 4.5-7.8 9-10",
   list: "M9 6h12M9 12h12M9 18h12M3 6h1M3 12h1M3 18h1",
   tools: "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z",
   calendar:
@@ -75,6 +84,30 @@ const paths: Record<IconName, string> = {
   tray: "M3 13l3-8h12l3 8v6H3zM3 13h5l1 2h6l1-2h5",
   globe: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M3.5 12h17M12 3c2.4 2.5 3.6 5.5 3.6 9s-1.2 6.5-3.6 9M12 3c-2.4 2.5-3.6 5.5-3.6 9s1.2 6.5 3.6 9",
 };
+/** The Windows panel is all round corners and cards: the same signs, drawn softer. */
+const soft: Partial<Record<IconName, string>> = {
+  sun: "M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM12 3v1.5M12 19.5V21M3 12h1.5M19.5 12H21M5.6 5.6l1.1 1.1M17.3 17.3l1.1 1.1M5.6 18.4l1.1-1.1M17.3 6.7l1.1-1.1",
+  list: "M9 6.5h11M9 12h11M9 17.5h11M4.5 6.5h.01M4.5 12h.01M4.5 17.5h.01",
+  tools: "M6 4h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM15 4h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2h-3a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM6 13h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2ZM15 13h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2h-3a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2Z",
+  calendar: "M7 5h10a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3V8a3 3 0 0 1 3-3ZM4 10h16M8.5 3v4M15.5 3v4",
+  check: "M5.5 12.5l4.2 4.2 8.8-9.2",
+  close: "M6.5 6.5l11 11M17.5 6.5l-11 11",
+  back: "M14.5 6l-6 6 6 6",
+  chevron: "M9.5 6l6 6-6 6",
+  edit: "M4.5 19.5l.8-4L15.7 5.1a2 2 0 0 1 2.8 0l.4.4a2 2 0 0 1 0 2.8L8.5 18.7l-4 .8ZM14 7l3 3",
+  search: "M11 5a6 6 0 1 0 0 12 6 6 0 0 0 0-12M20 20l-4.5-4.5",
+  clock: "M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16M12 7.5V12l3 2",
+  folder: "M4 7.5A2.5 2.5 0 0 1 6.5 5h3l2 2.5h6A2.5 2.5 0 0 1 20 10v6.5a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 16.5z",
+  bell: "M6 10a6 6 0 0 1 12 0c0 5 2 6 2 7H4c0-1 2-2 2-7zM10 20.2a2.4 2.4 0 0 0 4 0",
+  edge: "M7 4h10a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3ZM9.5 8h5",
+  flag: "M6 21V4.5M6 5c4-2.5 7 2 12 0v9c-5 2-8-2.5-12 0",
+  repeat: "M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4v4.5H15",
+  trash: "M5 7h14M10 7V5a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v2M7 7l.8 11a2 2 0 0 0 2 2h4.4a2 2 0 0 0 2-2L17 7M10.5 11v5M13.5 11v5",
+  timeline: "M5 4v16M9 7h7M9 12h11M9 17h5",
+  tomorrow: "M5 12h13M13 6.5l5.5 5.5-5.5 5.5",
+  settings: "M4 8h9M17 8h3M4 16h3M11 16h9M15 5.8a2.2 2.2 0 1 0 0 4.4 2.2 2.2 0 0 0 0-4.4M9 13.8a2.2 2.2 0 1 0 0 4.4 2.2 2.2 0 0 0 0-4.4",
+};
+const drawn = platform === "windows" ? { ...paths, ...soft } : paths;
 export function Icon({
   name,
   size = 14,
@@ -91,14 +124,14 @@ export function Icon({
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      strokeWidth={name === "more" ? 4 : 1.65}
+      strokeWidth={name === "more" ? (platform === "windows" ? 2.8 : 4) : platform === "windows" ? 1.8 : 1.65}
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden="true"
       className="icon"
       style={style}
     >
-      <path d={paths[name]} />
+      <path d={drawn[name]} />
     </svg>
   );
 }

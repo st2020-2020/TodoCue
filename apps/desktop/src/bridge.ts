@@ -26,6 +26,8 @@ export interface DesktopSettings {
   quietFullscreen: boolean;
   /** Time away from the computer counts as the break a habit reminder asks for (host reads the idle time). */
   awayCountsAsBreak: boolean;
+  /** What a due reminder sounds like (Windows; `sound.rs`). */
+  reminderSound: "system" | "chime" | "drop" | "wood" | "off";
   shortcut: string | null;
   captureShortcut: string | null;
   selectionShortcut: string | null;
@@ -65,6 +67,7 @@ export const defaults: DesktopSettings = {
   notchOffset: 0.5,
   quietFullscreen: true,
   awayCountsAsBreak: true,
+  reminderSound: "system",
   shortcut: null,
   captureShortcut: platform === "windows" ? "Control+Alt+KeyN" : null,
   selectionShortcut: platform === "windows" ? "Control+Alt+Shift+KeyN" : null,
@@ -380,6 +383,9 @@ export async function onAppleSync(handler: (snapshot: AppleSyncSnapshot) => void
 export async function sendAppleSync(command: AppleSyncCommand): Promise<string | null> {
   const { message } = await invoke<{ message: string | null }>("apple_sync_command", { command });
   return message;
+}
+export async function playSound(name: DesktopSettings["reminderSound"]): Promise<void> {
+  if (native) await invoke("play_sound", { name });
 }
 export async function copyText(text: string): Promise<boolean> {
   try {

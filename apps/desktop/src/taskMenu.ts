@@ -1,11 +1,15 @@
 import type { Task } from "@todocue/shared";
+import { dayLabel, taskOverdue } from "./dates.js";
 import type { MenuItem } from "./menuModel.js";
+import { dueByToday, postponeChoices, type PostponeChoice } from "./postpone.js";
 
 /** What a menu item does. The host (Panel) decides how: busy lock, refresh, confirmation. */
 export interface TaskMenuCommands {
   complete(task: Task): void;
   snooze(task: Task): void;
   tomorrow(task: Task): void;
+  /** Offers the other moments. Only where there is room for that menu. */
+  postpone?(task: Task): void;
   edit(task: Task): void;
   cancel(task: Task): void;
   skip(task: Task): void;
@@ -25,6 +29,7 @@ export function delegateCommands(current: () => TaskMenuCommands): TaskMenuComma
     complete: (task) => current().complete(task),
     snooze: (task) => current().snooze(task),
     tomorrow: (task) => current().tomorrow(task),
+    postpone: (task) => current().postpone?.(task),
     edit: (task) => current().edit(task),
     cancel: (task) => current().cancel(task),
     skip: (task) => current().skip(task),
@@ -48,7 +53,8 @@ export interface TaskMenuContext {
 const labels = {
   complete: ["完成", "Done"],
   snooze: ["稍后提醒 10 分钟", "Snooze for 10 minutes"],
-  tomorrow: ["改期到明天", "Move to tomorrow"],
+  tomorrow: ["推迟到明天", "Put off until tomorrow"],
+  postpone: ["推迟到…", "Put off until…"],
   edit: ["编辑…", "Edit…"],
   cancel: ["不做了", "Won't do"],
   skip: ["跳过本次", "Skip this occurrence"],
@@ -59,7 +65,7 @@ const labels = {
 export type MenuLabel = keyof typeof labels;
 /** One key per item, the same in both languages (the menu shows it on the right). */
 const accessKeys: Partial<Record<MenuLabel, string>> = {
-  complete: "D", snooze: "S", tomorrow: "T", edit: "E", cancel: "W", skip: "K", reopen: "R", delete: "Delete",
+  complete: "D", snooze: "S", tomorrow: "T", postpone: "P", edit: "E", cancel: "W", skip: "K", reopen: "R", delete: "Delete",
 };
 export function menuLabel(key: MenuLabel, language: string) {
   return labels[key][language === "en" ? 1 : 0];
@@ -67,7 +73,7 @@ export function menuLabel(key: MenuLabel, language: string) {
 
 /**
  * The row menu, mirroring the native `TaskContextMenu`: an open task can be completed, snoozed,
- * moved to tomorrow, edited, dropped ("won't do") and, as a series instance, skipped; any other task
+ * put off, edited, dropped ("won't do") and, as a series instance, skipped; any other task
  * can be reopened or edited; every task can be deleted. Only deleting is styled as destructive:
  * dropping a task keeps it (it can be reopened). Each item has a one-key accelerator, shown on the
  * right, that picks it while the menu is open. All items are disabled while offline.
@@ -96,6 +102,7 @@ export function taskMenuItems(task: Task, ctx: TaskMenuContext): MenuItem[] {
       item("complete", "complete", "check", commands.complete),
       item("snooze", "snooze", "snooze", commands.snooze),
       item("tomorrow", "tomorrow", "tomorrow", commands.tomorrow),
+      ...(commands.postpone ? [item("postpone", "postpone", "calendar", commands.postpone)] : []),
       item("edit", "edit", "edit", commands.edit),
       separator,
       item("cancel", "cancel", "close", commands.cancel),
@@ -109,6 +116,45 @@ export function taskMenuItems(task: Task, ctx: TaskMenuContext): MenuItem[] {
     item("edit", "edit", "edit", commands.edit),
     separator,
     remove,
+  ];
+}
+
+/** Missed today, a deadline is missed by the hour. */
+function missNote(due: string, { language, today }: { language: string; today: string }): string {
+  if (due === today) return language === "en" ? "Past the deadline" : "晚于截止时间";
+  return language === "en" ? `Past the deadline, ${dayLabel(due, language, today)}` : `晚于截止日 ${dayLabel(due, language, today)}`;
+}
+
+/**
+ * Putting a task off: a moment each, with the exact time beside it, and one press is all. The last
+ * two are for any other day, and for no day at all; an instance of a repeating task is skipped
+ * instead, because the next one is coming anyway.
+ */
+export function postponeMenuItems(task: Task, ctx: {
+  language: string;
+  today: string;
+  now?: number;
+  disabled: boolean;
+  onPick: (choice: PostponeChoice) => void;
+  onCustom: () => void;
+  onUnplan: () => void;
+  onSkip: () => void;
+}): MenuItem[] {
+  const en = ctx.language === "en";
+  const { disabled } = ctx;
+  const now = ctx.now ?? Date.now();
+  const planned = !!(task.scheduledDate || task.scheduledAt);
+  return [
+    { kind: "title", label: en ? "Put off until" : "推迟到" },
+    ...postponeChoices(task, ctx.today, ctx.language, now).map((choice): MenuItem => ({
+      kind: "item", id: choice.key, label: choice.label, icon: choice.icon, detail: choice.at, disabled,
+      ...(choice.misses ? { note: missNote(choice.misses, ctx) } : {}),
+      onSelect: () => ctx.onPick(choice),
+    })),
+    { kind: "separator" },
+    { kind: "item", id: "custom", label: en ? "Pick a day and time…" : "选日期和时间…", icon: "calendar", disabled, onSelect: ctx.onCustom },
+    ...(task.seriesId ? [{ kind: "item", id: "skip", label: menuLabel("skip", ctx.language), icon: "skip", disabled, onSelect: ctx.onSkip } satisfies MenuItem]
+      : planned && !dueByToday(task, ctx.today, now) ? [{ kind: "item", id: "unplan", label: en ? "No day for now" : "先不定日期", icon: "tray", disabled, onSelect: ctx.onUnplan } satisfies MenuItem] : []),
   ];
 }
 

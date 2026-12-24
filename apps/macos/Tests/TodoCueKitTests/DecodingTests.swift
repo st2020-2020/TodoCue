@@ -73,6 +73,11 @@ final class DecodingTests: XCTestCase {
         XCTAssertEqual(w.rule, .weekly(weekdays: [1, 3, 5]))
         XCTAssertEqual(w.rule.label, L10n.language == .chinese ? "每周 一、三、五" : "Every week: Mon, Wed, Fri")
 
+        let monthly = daily.replacingOccurrences(of: "{ \"kind\": \"daily\" }", with: "{ \"kind\": \"monthly\", \"day\": 5 }")
+        let m = try JSONDecoder().decode(Series.self, from: Data(monthly.utf8))
+        XCTAssertEqual(m.rule, .other(kind: "monthly"))
+        XCTAssertFalse(SeriesProjection.matches(m.rule, "2026-09-05"))
+
         // round trip
         let data = try JSONEncoder().encode(w.rule)
         let back = try JSONDecoder().decode(RecurrenceRule.self, from: data)

@@ -1,9 +1,11 @@
 import {
   CreateTaskInput,
   UpdateTaskInput,
+  nextOccurrence,
   type Task,
   type AttachmentUpload,
   type Priority,
+  type RecurrenceRule,
 } from "@todocue/shared";
 export interface TaskDraft {
   key: string;
@@ -22,8 +24,12 @@ export interface TaskDraft {
   dueTime: string;
   reminder: string;
   timezone: string;
-  repeat: "none" | "daily" | "weekly";
+  repeat: "none" | RecurrenceRule["kind"];
   weekdays: number[];
+  /** Repeating every so many days: how many, as typed. */
+  every: string;
+  /** Repeating monthly: the day, where 31 is the last one. */
+  monthDay: number;
   start: string;
   end: string;
   /** Repeating tasks: a fixed time of day for every instance (off = date-level). */
@@ -81,11 +87,40 @@ export function validateDraft(draft: TaskDraft, language: string): string | null
     return en ? "Estimate must be a whole number of minutes" : "预计耗时需要是非负整数分钟";
   if (!draft.original && draft.repeat === "weekly" && draft.weekdays.length === 0)
     return en ? "Pick at least one day for a weekly repeat" : "每周重复至少选择一天";
+  if (!draft.original && draft.repeat === "interval" && !repeatRule(draft))
+    return en ? "Repeat every 2 to 365 days" : "间隔须为 2 到 365 天";
   return null;
 }
-/** Switching a repeat on starts it from the planned day, as the native form does. */
+/** Switching a repeat on starts it from the planned day, and takes the weekday and day of the month from it. */
 export function startRepeat(draft: TaskDraft): Partial<TaskDraft> {
-  return draft.scheduledMode !== "none" ? { start: draft.scheduledDate } : {};
+  const start = draft.scheduledMode !== "none" ? draft.scheduledDate : draft.start;
+  return { start, weekdays: [isoWeekday(start)], monthDay: Number(start.slice(8)) || 1 };
+}
+/** The rule the form describes; null without one, or while the interval is not a usable number. */
+export function repeatRule(draft: Pick<TaskDraft, "repeat" | "weekdays" | "every" | "monthDay" | "start">): RecurrenceRule | null {
+  switch (draft.repeat) {
+    case "none": return null;
+    case "weekly": return { kind: "weekly", weekdays: [...draft.weekdays].sort((a, b) => a - b) };
+    case "interval": {
+      const days = /^\d{1,3}$/.test(draft.every.trim()) ? Number(draft.every) : 0;
+      return days >= 2 && days <= 365 ? { kind: "interval", days } : null;
+    }
+    case "monthly": return { kind: "monthly", day: draft.monthDay };
+    case "yearly": return { kind: "yearly", month: Number(draft.start.slice(5, 7)) || 1, day: Number(draft.start.slice(8)) || 1 };
+    default: return { kind: draft.repeat };
+  }
+}
+/** The next few days a rule falls on, so the form can show what it means. */
+export function upcomingDates(rule: RecurrenceRule, start: string, today: string, end: string, count = 3): string[] {
+  const dates: string[] = [];
+  let from = start > today ? start : today;
+  while (dates.length < count) {
+    const next = nextOccurrence(rule, start, from);
+    if (!next || (end && next > end)) break;
+    dates.push(next);
+    from = new Date(Date.parse(`${next}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+  }
+  return dates;
 }
 
 function local(instant: string | null, timezone: string) {
@@ -138,6 +173,8 @@ export function newDraft(
     timezone,
     repeat: "none",
     weekdays: [isoWeekday(date)],
+    every: "3",
+    monthDay: Number(date.slice(8)) || 1,
     start: date,
     end: "",
     repeatTimeOn: false,
@@ -211,14 +248,12 @@ export function draftPayload(
       removeAttachmentIds: draft.removed.length ? draft.removed : undefined,
     });
   }
-  if (draft.repeat !== "none")
+  const repeat = repeatRule(draft);
+  if (repeat)
     return CreateTaskInput.parse({
       ...common,
       attachments: draft.uploads.length ? draft.uploads : undefined,
-      repeat:
-        draft.repeat === "daily"
-          ? { kind: "daily" }
-          : { kind: "weekly", weekdays: [...draft.weekdays].sort((a, b) => a - b) },
+      repeat,
       startDate: draft.start,
       endDate: draft.end || null,
       scheduledTime: draft.repeatTimeOn ? draft.repeatTime.slice(0, 5) : undefined,

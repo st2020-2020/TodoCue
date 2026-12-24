@@ -21,7 +21,7 @@ If the user has opted into proactive capture, also save definite personal commit
 
 Use `todocue --json <command>`. If it is missing from PATH, check the installed wrapper at `${TODOCUE_HOME:-$HOME/.todocue}/bin/todocue` and invoke its absolute path. For a source checkout with built packages, `node /absolute/path/to/TodoCue/packages/cli/dist/index.js --json <command>` is equivalent and requires Node 24+.
 
-On Windows, read [references/windows.md](references/windows.md) first for PowerShell, home selection, desktop links and notification diagnostics. The installed app includes its own Node, SQLite, helper, CLI and Skill. Use `todocue.exe` or the installed `todocue-cli.exe`, not the macOS wrapper or `open -a`.
+On Windows, read [references/windows.md](references/windows.md) first for PowerShell, home selection, desktop links and notification diagnostics. The installed app includes its own runtime, helper, CLI and Skill; nothing else needs installing. Use `todocue.exe` or the installed `todocue-cli.exe`, not the macOS wrapper or `open -a`.
 
 Run `context` when first connecting and before interpreting relative dates. It returns `now`, `today`, `localNow`, `weekday`, and `timezone`. Use this runtime context rather than the conversation's date. Commands connect automatically; there is no need to read or display the token.
 
@@ -50,6 +50,9 @@ Honor a user-selected `--home <directory>` or `TODOCUE_HOME` consistently. A dif
 | Inspect recurring series | `series list`, `series show SERIES_ID` | `series`, and instances for `show` |
 | Stop future occurrences | `series stop SERIES_ID --expect VERSION` | `series`, `cancelledTaskIds` |
 | Inspect notification state | `reminders --task TASK_ID` | `reminders` |
+| How the week went | `review`, or `review --date YYYY-MM-DD` for another week | `days`, `completed`, `focusMinutes`, `previous`, `projects`, `done`, `deferred` |
+
+A task with `deferrals` has been put off that many times. When it reaches three, suggest splitting it, giving it a time or dropping it rather than moving it once more.
 
 Use IDs from results. When a task is described by title, search before editing. If multiple matches remain ambiguous, ask which one. Use `today`/`next` ordering and reasons rather than substituting an invented priority score. An empty `next` does not mean the user has no tasks: future scheduled tasks are excluded.
 
@@ -98,7 +101,16 @@ Read [references/periodic-reminders.md](references/periodic-reminders.md) when c
 
 ## Recurring tasks
 
-Use `add --repeat daily` or `add --repeat weekly --weekdays mon,wed,fri`. Only daily and weekly rules are supported. The series has no shared deadline. Set a deadline on an individual instance if requested. Use `--time HH:mm` for each occurrence's plan time, `--remind-time HH:mm` for each occurrence's reminder, and `--start` / `--end` for the date range. Do not substitute one-off `--at` / `--remind` flags for recurring times.
+One of these on `add`:
+
+- `--repeat daily`
+- `--repeat weekly --weekdays mon,wed,fri`
+- `--repeat monthly --on 5` (1–31; `31` means the last day of every month)
+- `--repeat yearly --on 03-08`
+- `--repeat interval --every 3` (every so many days from `--start`, 2–365; every other week is `--every 14` with the first date as `--start`)
+- `--repeat workday` (mainland China's working days: public holidays skipped, make-up workdays included; for plain Monday to Friday use weekly)
+
+If `add --help` does not list them, the installed app is older and only knows daily and weekly: say so instead of substituting another rule. The series has no shared deadline. Set a deadline on an individual instance if requested. Use `--time HH:mm` for each occurrence's plan time, `--remind-time HH:mm` for each occurrence's reminder, and `--start` / `--end` for the date range. Do not substitute one-off `--at` / `--remind` flags for recurring times.
 
 For example, “每周一三五晚上七点健身，提前十分钟提醒” maps to:
 
@@ -123,7 +135,7 @@ The app need not be open to create tasks when the runtime is running. The packag
 
 ## If using MCP
 
-When the user selects MCP, use the already configured `todocue_*` tools and their input schemas. The server also offers prompts (`plan_today`, `weekly_review`, `triage_overdue`, `split_task`) and read-only resources (`todocue://today`, `todocue://next`). Tasks you create are marked as added by your client and listed in the app's activity page, where the user can undo a whole batch; if the user turned on "confirm what AI adds", a task you create waits in the app until they keep it, so say so instead of claiming it is on today's list. Apply the same task/time/retry semantics. Prefer `todocue_create_task` with `repeat` and `idempotencyKey` for retry-safe series creation; the separate `todocue_create_series` tool currently has no idempotency-key argument. Choose one transport for an operation so a successful write is not repeated through another interface.
+When the user selects MCP, use the already configured `todocue_*` tools and their input schemas. The server also offers prompts (`plan_today`, `weekly_review`, `triage_overdue`, `split_task`) and read-only resources (`todocue://today`, `todocue://next`). `todocue_review` returns one week's finished work, focus time and put-off tasks. Tasks you create are marked as added by your client and listed in the app's activity page, where the user can undo a whole batch; if the user turned on "confirm what AI adds", a task you create waits in the app until they keep it, so say so instead of claiming it is on today's list. Apply the same task/time/retry semantics. Prefer `todocue_create_task` with `repeat` and `idempotencyKey` for retry-safe series creation; the separate `todocue_create_series` tool currently has no idempotency-key argument. Choose one transport for an operation so a successful write is not repeated through another interface.
 
 ## Images and attachments
 

@@ -5,13 +5,15 @@ import { fileURLToPath } from "node:url";
 import { validateVersion } from "./release.mjs";
 import { windowsInstallerPlan } from "./windows-bundler.mjs";
 
-export function verifyReleaseAssets(directory, version) {
+/** `mac` is false where the repository cannot sign for macOS; then no Mac package may be there either. */
+export function verifyReleaseAssets(directory, version, mac = true) {
   validateVersion(version);
   const architectures = ["arm64", "x64"];
   const names = [
-    ...architectures.map(arch => `TodoCue-${version}-macOS-${arch}.dmg`),
+    ...(mac ? architectures.map(arch => `TodoCue-${version}-macOS-${arch}.dmg`) : []),
     ...architectures.flatMap(arch => windowsInstallerPlan(version, arch).map(({ name }) => name)),
   ];
+  if (!mac && fs.readdirSync(directory).some(name => name.endsWith(".dmg"))) throw new Error("A Mac package without a Mac release");
   const lines = names.map(name => {
     const bytes = fs.readFileSync(path.join(directory, name));
     if (!bytes.length) throw new Error(`Empty installer: ${name}`);
@@ -25,5 +27,5 @@ export function verifyReleaseAssets(directory, version) {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  console.log(verifyReleaseAssets(process.argv[2] ?? "release-assets", process.env.RELEASE_VERSION).join("\n"));
+  console.log(verifyReleaseAssets(process.argv[2] ?? "release-assets", process.env.RELEASE_VERSION, process.env.RELEASE_MACOS !== "false").join("\n"));
 }

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { bundleRuntime, materializeWorkspaceLinks, runtimePackages, stageRuntime } from "../stage-runtime.mjs";
+import { materializeWorkspaceLinks, runtimePackages, stageRuntime } from "../stage-runtime.mjs";
 import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 
@@ -48,25 +48,4 @@ test("workspace entrypoints survive bundling and relocation without changing run
   const result = JSON.parse(output);
   assert.equal(result.shared, "shared");
   assert.equal(fs.realpathSync(result.root), fs.realpathSync(installed));
-});
-
-test("the bundled Windows runtime is a few files that run from anywhere", { skip: !fs.existsSync(path.resolve(import.meta.dirname, "../../packages/cli/dist/index.js")) && "needs npm run build" }, async t => {
-  const root = path.resolve(import.meta.dirname, "../..");
-  const destination = fs.mkdtempSync(path.join(os.tmpdir(), "todocue-bundled-"));
-  t.after(() => fs.rmSync(destination, { recursive: true, force: true }));
-  const prebuild = `${process.platform}-${process.arch}`;
-  const { packages } = await bundleRuntime(root, destination, prebuild);
-  assert.ok(packages.includes("fastify") && packages.includes("better-sqlite3"));
-  assert.deepEqual(fs.readdirSync(path.join(destination, "node_modules")), ["better-sqlite3"]);
-  assert.deepEqual(fs.readdirSync(path.join(destination, "node_modules/better-sqlite3/prebuilds")), [`${prebuild}.node`]);
-  // runtimeRoot() counts three directories up from whichever file it lands in, so chunks sit beside the entry.
-  const dist = path.join(destination, "packages/cli/dist");
-  assert.ok(fs.readdirSync(dist).every(file => fs.statSync(path.join(dist, file)).isFile()));
-  assert.match(fs.readFileSync(path.join(destination, "THIRD-PARTY-NOTICES.txt"), "utf8"), /^fastify@/m);
-  const { version } = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
-  assert.equal(execFileSync(process.execPath, [path.join(dist, "index.js"), "--version"], { cwd: os.tmpdir(), encoding: "utf8" }).trim(), version);
-  const opened = execFileSync(process.execPath, ["--input-type=module", "-e",
-    "import { createRequire } from 'node:module'; const Database = createRequire(process.argv[1])('better-sqlite3'); console.log(new Database(':memory:').prepare('select 1 as n').get().n);",
-    path.join(destination, "package.json")], { cwd: os.tmpdir(), encoding: "utf8" });
-  assert.equal(opened.trim(), "1");
 });

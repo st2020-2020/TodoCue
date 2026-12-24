@@ -111,6 +111,8 @@ export const Task = z.object({
   attachments: z.array(Attachment).default([]),
   /** Who created the task when it was not the desktop app: `cli` or `mcp:<client name>`. */
   origin: z.string().nullable().optional(),
+  /** How many times its day was put off; absent when it never was. */
+  deferrals: z.number().int().positive().optional(),
 });
 export type Task = z.infer<typeof Task>;
 
@@ -130,6 +132,13 @@ export const ORIGIN_PATTERN = /^(cli|mcp(:[\w .()-]{1,60})?)$/;
 export const RecurrenceRule = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("daily") }),
   z.object({ kind: z.literal("weekly"), weekdays: z.array(Weekday).min(1).max(7) }),
+  /** Every so many days, counted from the series' start date. */
+  z.object({ kind: z.literal("interval"), days: z.number().int().min(2).max(365) }),
+  /** A month without that day uses its last one, so 31 means the end of the month. */
+  z.object({ kind: z.literal("monthly"), day: z.number().int().min(1).max(31) }),
+  z.object({ kind: z.literal("yearly"), month: z.number().int().min(1).max(12), day: z.number().int().min(1).max(31) }),
+  /** Working days in mainland China: public holidays are left out, make-up workdays are in. */
+  z.object({ kind: z.literal("workday") }),
 ]);
 export type RecurrenceRule = z.infer<typeof RecurrenceRule>;
 

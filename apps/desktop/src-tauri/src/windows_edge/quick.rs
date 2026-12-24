@@ -214,6 +214,13 @@ fn local_date(now: u64, timezone: &str) -> Result<Date, Problem> {
     Ok(instant(now)?.to_zoned(zone(timezone)?).date())
 }
 
+/// The minute of the day an instant falls on, and whether that day is `today`.
+pub fn minute_of_day(at: u64, today: &str, timezone: &str) -> Option<(u16, bool)> {
+    let time = instant(at).ok()?.to_zoned(zone(timezone).ok()?);
+    let minute = u16::try_from(time.hour()).ok()? * 60 + u16::try_from(time.minute()).ok()?;
+    Some((minute, time.date().to_string() == today))
+}
+
 // Format once per board snapshot, not once per animation frame.
 pub fn reminder_label(at: u64, today: &str, timezone: &str) -> Option<String> {
     let time = instant(at).ok()?.to_zoned(zone(timezone).ok()?);

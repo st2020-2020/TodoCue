@@ -12,12 +12,14 @@ import { checkVersions } from "./release.mjs";
 import { windowsInstallerPlan } from "./windows-bundler.mjs";
 
 // Run only on disposable Windows build runners, with a new isolated data directory.
-// This exercises the installed package; it never uses the checkout's Node/runtime.
+// This exercises the installed package; it never uses the checkout's programs.
 assert.equal(process.platform, "win32", "Windows installation smoke requires Windows");
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const [onlineInstaller, installer] = windowsInstallerPlan(checkVersions(root), process.arch)
-  .map(({ name }) => path.join(root, "apps/desktop/build", name));
-for (const file of [onlineInstaller, installer]) {
+const version = checkVersions(root);
+// `--offline-only` for a build made with that option: then it does the first installation too.
+const installers = windowsInstallerPlan(version, process.arch, process.argv.slice(2)).map(({ name }) => path.join(root, "apps/desktop/build", name));
+const [first, installer] = [installers[0], installers.at(-1)];
+for (const file of installers) {
   const digest = createHash("sha256").update(await fs.readFile(file)).digest("hex");
   assert.equal((await fs.readFile(`${file}.sha256`, "utf8")).trim(), `${digest}  ${path.basename(file)}`);
 }
@@ -28,7 +30,6 @@ const env = { ...process.env, TODOCUE_HOME: home };
 const ordinaryEnv = { ...process.env };
 for (const key of Object.keys(ordinaryEnv)) if (key.toUpperCase() === "TODOCUE_HOME") delete ordinaryEnv[key];
 const exec = promisify(execFile);
-const node = path.join(app, "runtime/bin/node.exe");
 const cli = path.join(app, "todocue-cli.exe");
 const shim = path.join(home, "bin/todocue.exe");
 const uninstaller = path.join(app, "uninstall.exe");
@@ -37,9 +38,9 @@ const taskName = `TodoCue-Runtime-${homeId}`;
 assert(process.env.LOCALAPPDATA, "Windows installation smoke needs the current-user local application directory");
 const registration = path.join(process.env.LOCALAPPDATA, "TodoCue/homes", `${homeId}.json`);
 const manifest = path.join(home, "windows-runtime.json");
-let mcp, gui;
+let mcp, gui, open;
 let taskDisabled = false;
-const report = { architecture: process.arch, installer: path.basename(installer), onlineInstaller: path.basename(onlineInstaller), passed: [] };
+const report = { architecture: process.arch, installer: path.basename(installer), firstInstaller: path.basename(first), passed: [] };
 const pass = name => { report.passed.push(name); console.log(`PASS ${name}`); };
 const run = async (file, args, timeout = 60000, childEnv = env) => (await exec(file, args, { env: childEnv, windowsHide: true, timeout, maxBuffer: 4 * 1024 * 1024 })).stdout;
 const command = async (...args) => JSON.parse(await run(cli, ["--home", home, "--json", ...args]));
@@ -73,13 +74,13 @@ const expectInstallerFailure = async () => {
   assert(await present(path.join(home, "todocue.sqlite")), "Failed recovery removed the database");
 };
 try {
-  await run(onlineInstaller, ["/S", `/D=${app}`], 300000);
-  for (const name of ["todocue-desktop.exe", "todocue-cli.exe", "todocue-runtime.exe", "TodoCueNotifier.exe", "runtime/bin/node.exe", "runtime/packages/cli/dist/index.js", "skills/todocue/SKILL.md", "skills/todocue/references/windows.md", "skills/todocue/references/periodic-reminders.md", "skills/todocue/references/task-fields.md", "uninstall.exe"]) {
+  await run(first, ["/S", `/D=${app}`], 300000);
+  for (const name of ["todocue-desktop.exe", "todocue-cli.exe", "todocue-runtime.exe", "TodoCueNotifier.exe", "skills/todocue/SKILL.md", "skills/todocue/references/windows.md", "skills/todocue/references/periodic-reminders.md", "skills/todocue/references/task-fields.md", "uninstall.exe"]) {
     assert(await present(path.join(app, name)), `Installed file missing: ${name}`);
   }
-  assert.equal((await run(node, ["-p", "process.arch"])).trim(), process.arch);
-  await run(node, ["--input-type=module", "-e", "import {createRequire} from 'node:module'; const require=createRequire(process.argv[1]); const Database=require('better-sqlite3'); const db=new Database(':memory:'); if(db.prepare('select 1 as n').get().n!==1)process.exit(1); db.close();", path.join(app, "runtime/package.json")]);
-  pass("silent NSIS install, packaged Node architecture and native SQLite SQL");
+  assert.equal((await run(cli, ["--version"])).trim(), version);
+  assert.equal(await present(path.join(app, "runtime")), false, "The package needs no Node runtime");
+  pass("silent NSIS install of native programs");
 
   // Start the actual GUI before any CLI install/bootstrap. Calling bootstrap
   // ourselves first masks a broken first-launch path in the packaged desktop.
@@ -117,12 +118,22 @@ try {
   const replay = await command("add", "Windows 安装后回归", "--date", "today", "--attach", attachment, "--idempotency-key", "windows-install-smoke");
   assert.equal(replay.task.id, created.task.id);
   const context = await ordinaryCommand("context");
-  assert.equal(context.runtimeVersion, JSON.parse(await fs.readFile(path.join(app, "runtime/package.json"), "utf8")).version);
+  assert.equal(context.runtimeVersion, version);
   const viaShim = await ordinaryCommand("show", created.task.id);
   assert.equal(viaShim.task.title, created.task.title);
   const ordinaryCreated = await ordinaryCommand("add", "Windows 无 home 参数的 CLI 回归", "--date", "today");
   assert.equal((await command("show", ordinaryCreated.task.id)).task.title, ordinaryCreated.task.title);
   pass("packaged CLI and ordinary custom-home shim context/add/read without home flag or environment");
+
+  // The installed Skill's own PowerShell, up to the line that would open a window.
+  const guide = (await fs.readFile(path.join(app, "skills/todocue/references/windows.md"), "utf8")).replaceAll("\r\n", "\n");
+  const blocks = [...guide.matchAll(/```powershell\n([\s\S]*?)```/g)].map(match => match[1]);
+  const [connect, openWindow] = [blocks.find(text => text.includes("$install =")), blocks.find(text => text.includes("$registry ="))];
+  const snippet = path.join(temporary, "skill.ps1");
+  await fs.writeFile(snippet, `\ufeff$ErrorActionPreference = 'Stop'\n${connect}\n$task = [pscustomobject]@{ id = '${created.task.id}' }\n${openWindow.replace(/^Start-Process /m, "Write-Output ")}\n[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)\nWrite-Output "$install|$cli"\n`);
+  const said = (await run("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", snippet])).trim().split(/\r?\n/);
+  assert.deepEqual(said.slice(-2), [`todocue://task/${created.task.id}?home=${homeId}`, `${app}|${shim}`]);
+  pass("the bundled Skill's PowerShell finds this installation, its command and its window link");
 
   mcp = spawn(shim, ["mcp"], { env: ordinaryEnv, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
   const waiting = new Map();
@@ -174,9 +185,12 @@ try {
   assert.equal((await ordinaryCommand("show", created.task.id)).task.id, created.task.id);
   pass("GUI runtime bootstrap retains the existing non-default port and installed shim connection");
 
-  // Reinstall the same preview to exercise the installer maintenance hooks.
+  // Reinstall the same preview to exercise the installer maintenance hooks, while an agent keeps
+  // the installed command open.
+  open = spawn(shim, ["mcp"], { env: ordinaryEnv, windowsHide: true, stdio: ["pipe", "ignore", "ignore"] });
   await run(installer, ["/S", `/D=${app}`], 300000);
-  // /Run acknowledges scheduling before the host/Node health endpoint is ready.
+  assert.equal(open.exitCode, null, "Reinstall ended an agent's MCP server");
+  open.stdin.end(); open = undefined;
   // Poll without starting it ourselves, so a broken installer resume hook still fails.
   const afterUpgrade = await waitForInstalledHealth();
   assert.equal(afterUpgrade.launchAgent.installed, true);
@@ -187,35 +201,28 @@ try {
 
   // Fault injection is confined to the registered task and home created above.
   assert.equal((await command("service", "stop")).running, false);
-  const databaseBeforeFailure = await fs.readFile(path.join(home, "todocue.sqlite"));
   await markForRecovery();
   await run("schtasks.exe", ["/Change", "/TN", taskName, "/DISABLE"]); taskDisabled = true;
-  await expectInstallerFailure();
-  assert.deepEqual(await fs.readFile(path.join(home, "todocue.sqlite")), databaseBeforeFailure);
-  await run("schtasks.exe", ["/Change", "/TN", taskName, "/ENABLE"]); taskDisabled = false;
   await run(installer, ["/S", `/D=${app}`], 300000);
   await waitForInstalledHealth();
   assert.equal(JSON.parse(await fs.readFile(registration, "utf8")).resumeAfterUpgrade, false);
-  assert.equal((await ordinaryCommand("show", created.task.id)).task.id, created.task.id);
-  pass("disabled scheduled task makes installer fail nonzero, retaining data/recovery state for successful retry");
+  await run("schtasks.exe", ["/Change", "/TN", taskName, "/ENABLE"]); taskDisabled = false;
+  pass("a disabled scheduled task does not keep the runtime from coming back");
 
-  // /Run may succeed even when the supervisor cannot start Node. Health must be
-  // confirmed before clearing recovery state or declaring installation success.
+  // Health must be confirmed before clearing recovery state or declaring installation success.
   assert.equal((await command("service", "stop")).running, false);
-  const databaseBeforeUnhealthyRestart = await fs.readFile(path.join(home, "todocue.sqlite"));
-  const originalManifest = await fs.readFile(manifest, "utf8");
-  const unhealthySpec = JSON.parse(originalManifest);
-  unhealthySpec.nodePath = path.join(home, "missing-node-for-install-smoke.exe");
-  await fs.writeFile(manifest, JSON.stringify(unhealthySpec, null, 2));
+  const database = path.join(home, "todocue.sqlite");
+  const healthy = await fs.readFile(database);
+  await fs.writeFile(database, "not a database");
   await markForRecovery();
   await expectInstallerFailure();
-  assert.deepEqual(await fs.readFile(path.join(home, "todocue.sqlite")), databaseBeforeUnhealthyRestart);
-  await fs.writeFile(manifest, originalManifest);
+  assert.equal(await fs.readFile(database, "utf8"), "not a database");
+  await fs.writeFile(database, healthy);
   await run(installer, ["/S", `/D=${app}`], 300000);
   await waitForInstalledHealth();
   assert.equal(JSON.parse(await fs.readFile(registration, "utf8")).resumeAfterUpgrade, false);
   assert.equal((await ordinaryCommand("show", ordinaryCreated.task.id)).task.id, ordinaryCreated.task.id);
-  pass("acknowledged but unhealthy restart fails installation and keeps recovery until a healthy retry");
+  pass("a runtime that cannot start fails the installation and keeps data and recovery until a healthy retry");
 
   await run(uninstaller, ["/S"], 180000);
   const until = Date.now() + 10000;
@@ -229,7 +236,7 @@ try {
   pass("uninstall removes service, CLI and PATH while preserving the database");
 } finally {
   gui?.kill();
-  mcp?.stdin.end(); mcp?.kill();
+  mcp?.stdin.end(); mcp?.kill(); open?.kill();
   if (taskDisabled) await run("schtasks.exe", ["/Change", "/TN", taskName, "/ENABLE"]).catch(error => console.error("Cleanup enable task:", error.message));
   if (await present(uninstaller)) await run(uninstaller, ["/S"], 180000).catch(error => console.error("Cleanup uninstall:", error.message));
   const output = process.env.TODOCUE_INSTALL_SMOKE_REPORT;

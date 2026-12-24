@@ -18,6 +18,7 @@ fn board() -> Value {
         "reminderAt": UTC, "dueAt": "2024-02-29T00:01:00.125Z"
     });
     json!({
+        "context": {"timezone": "UTC"},
         "all": [task],
         "today": {
             "date": "2024-02-29", "remaining": 1, "completed": [],
@@ -52,13 +53,23 @@ fn active() -> Surface {
 }
 
 fn sample_frame(surface: &Surface, side: Placement, scale: f64) -> Frame {
+    frame_at(surface, side, scale, NOW)
+}
+
+pub fn resting(surface: &Surface) -> Frame {
+    sample_frame(surface, Placement::Top, 1.)
+}
+
+fn frame_at(surface: &Surface, side: Placement, scale: f64, now: u64) -> Frame {
     let mode = surface.mode;
     let countdown = if mode == Mode::List && surface.data.unhandled.is_empty() {
         surface.data.focus(NOW).map(|focus| focus.left(NOW))
     } else {
         None
     };
-    let shape = Shape::new(mode, side, surface.data.tasks.len(), countdown.is_some());
+    let cue = surface.data.cue(now);
+    let rows = if mode == Mode::Bar { cue.rows() } else { surface.rows().len() };
+    let shape = Shape::new(mode, side, rows, countdown.is_some());
     let work = Bounds {
         left: 0,
         top: 0,
@@ -73,10 +84,17 @@ fn sample_frame(surface: &Surface, side: Placement, scale: f64) -> Frame {
         shape,
         opacity: 1.,
         title_opacity: 1.,
+        strike: 0.,
+        reveal: crate::windows_edge::motion::REVEALED,
+        roll: None,
+        presence: 1.,
         light: Light::default(),
         countdown,
+        cue,
         overdue: false,
         row_minutes: surface.row_minutes(NOW),
+        settling: 1.,
+        undo: false,
     }
 }
 
@@ -102,8 +120,7 @@ fn offscreen_rendering_reuses_type_and_removes_private_titles() {
     let initial = draw(&surface, frame, true);
     let later = Frame {
         light: Light {
-            phase: 1.3,
-            follow: 0.,
+            ring: 1.,
             ..Light::default()
         },
         ..frame
@@ -113,8 +130,8 @@ fn offscreen_rendering_reuses_type_and_removes_private_titles() {
     assert_ne!(initial, shifted);
     let digits = |pixels: &[u32]| {
         pixels
-            .chunks_exact(BAR_LENGTH as usize)
-            .flat_map(|row| row[31..59].iter().copied())
+            .chunks_exact(frame.bounds.width as usize)
+            .flat_map(|row| row[31..53].iter().copied())
             .collect::<Vec<_>>()
     };
     assert!(digits(&initial).iter().any(|pixel| pixel & 255 > 180));
@@ -220,15 +237,15 @@ fn spring_reverses_continuously_and_settles_after_a_small_overshoot() {
     let mut motion = Motion::default();
     let bar = Shape::new(Mode::Bar, Placement::Top, 1, false);
     let list = Shape::new(Mode::List, Placement::Top, 1, false);
-    motion.step(0, bar, 0., true, false);
-    assert_eq!(motion.step(10, list, 0., true, false).0, bar);
-    let (partial, opacity, light) = motion.step(105, list, 1., true, false);
+    motion.step(0, bar, true);
+    assert_eq!(motion.step(10, list, true).0, bar);
+    let (partial, opacity, _) = motion.step(105, list, true);
     assert!((bar.width..list.width).contains(&partial.width));
-    assert!(opacity > 0. && opacity < 1. && light.follow > 0. && light.follow < 1.);
-    assert_eq!(motion.step(105, bar, 0., true, false).0, partial);
-    let bounce = motion.step(301, bar, 0., true, false).0;
+    assert!(opacity > 0. && opacity < 1.);
+    assert_eq!(motion.step(105, bar, true).0, partial);
+    let bounce = motion.step(301, bar, true).0;
     assert!(bounce.width < bar.width && bounce.width > bar.width - 4.);
-    assert_eq!(motion.step(500, bar, 0., true, false).0, bar);
+    assert_eq!(motion.step(500, bar, true).0, bar);
 }
 
 #[test]
@@ -243,9 +260,9 @@ fn manual_expansion_fits_the_footer_before_revealing_text_and_finishes_in_one_mo
             let mut motion = Motion::default();
             let bar = Shape::new(Mode::Bar, side, rows, false);
             let list = Shape::new(Mode::List, side, rows, false);
-            motion.step(0, bar, 0., true, false);
-            for ms in 0..=215 {
-                let (shape, opacity, _) = motion.step(1 + ms, list, 0., true, false);
+            motion.step(0, bar, true);
+            for ms in 0..=440 {
+                let (shape, opacity, _) = motion.step(1 + ms, list, true);
                 if opacity > 0. {
                     assert!(shape.width >= list.width - 14.);
                     assert!(shape.height >= list.height - 12.);
@@ -253,8 +270,14 @@ fn manual_expansion_fits_the_footer_before_revealing_text_and_finishes_in_one_mo
                 if ms >= 151 {
                     assert_eq!(opacity, 1.);
                 }
-                if ms == 215 {
+                if ms >= 215 {
                     assert_eq!(shape, list);
+                }
+                // The parts arrive one after another, the last one within 0.3 s.
+                if ms >= 290 {
+                    assert_eq!(motion.reveal, crate::windows_edge::motion::REVEALED);
+                }
+                if ms == 440 {
                     assert!(!motion.moving);
                 }
             }
@@ -263,20 +286,21 @@ fn manual_expansion_fits_the_footer_before_revealing_text_and_finishes_in_one_mo
 }
 
 #[test]
-fn idle_light_loops_once_in_five_seconds_and_reduced_motion_stops_immediately() {
+fn nothing_moves_at_rest_once_the_capsule_is_in_and_reduced_motion_stops_immediately() {
     let mut motion = Motion::default();
     let bar = Shape::new(Mode::Bar, Placement::Top, 0, false);
     let list = Shape::new(Mode::List, Placement::Top, 0, false);
-    let initial = motion.step(0, bar, 0., true, true);
+    let initial = motion.step(0, bar, true);
     for tick in (100..5000).step_by(100) {
-        let current = motion.step(tick, bar, 0., true, true);
-        assert_ne!(current.2, initial.2);
-        assert!(!motion.moving);
+        let current = motion.step(tick, bar, true);
+        assert_eq!(current.2, initial.2);
+        assert_eq!(motion.moving, tick < 420);
+        assert_eq!(motion.presence < 1., tick < 420);
     }
-    assert_eq!(motion.step(5000, bar, 0., true, true), initial);
-    let paused = motion.step(5100, list, 1., false, true);
+    assert_eq!(motion.step(5000, bar, true), initial);
+    let paused = motion.step(5100, list, false);
     assert_eq!(paused, (list, 1., initial.2));
-    assert_eq!(motion.step(9900, list, -1., false, true), paused);
+    assert_eq!(motion.step(9900, list, false), paused);
     assert!(!motion.moving);
 }
 
@@ -1068,8 +1092,219 @@ fn list_targets_the_visible_task_version_and_separates_footer_actions() {
     assert_eq!(surface.hit(Point(100, HEADER)), Action::Task("t_1".into()));
     assert_eq!(
         surface.hit(Point(WIDTH - 12, HEADER)),
-        Action::Reschedule("t_1".into())
+        Action::Postpone("t_1".into())
     );
     assert_eq!(surface.hit(Point(20, HEADER + ROW)), Action::NewTask);
     assert_eq!(surface.hit(Point(200, HEADER + ROW)), Action::Open);
+}
+
+#[test]
+fn a_task_is_put_off_from_its_own_row_and_leaves_today_once_it_is_written() {
+    use super::super::{actions::TaskChange, postpone::When};
+    let mut board = board();
+    let task = |id: &str| json!({"id":id,"title":id,"version":7,"status":"todo","timezone":"UTC","scheduledDate":"2024-02-29"});
+    board["all"] = json!([task("t_1"), task("t_2")]);
+    board["today"]["items"] = json!([{"task":task("t_1"),"section":"must"}, {"task":task("t_2"),"section":"must"}]);
+    board["today"]["remaining"] = json!(2);
+    let mut surface = active();
+    surface.data = Snapshot::read(&board, &state(), NOW).unwrap();
+    surface.mode = Mode::List;
+    let row = |x: i32, index: i32| Point(x, HEADER + ROW * index + ROW / 2);
+    assert_eq!(surface.hit(row(300, 1)), Action::Postpone("t_2".into()));
+    surface.offer("t_2".into(), NOW);
+    // The row offers its moments; the check and the other row are as they were.
+    assert_eq!(surface.hit(row(80, 1)), Action::Move("t_2".into(), 7, When::Tonight));
+    assert_eq!(surface.hit(row(129, 1)), Action::Ignore);
+    assert_eq!(surface.hit(row(170, 1)), Action::Move("t_2".into(), 7, When::Tomorrow));
+    assert_eq!(surface.hit(row(250, 1)), Action::Move("t_2".into(), 7, When::Monday));
+    assert_eq!(surface.hit(row(320, 1)), Action::Reschedule("t_2".into()));
+    assert_eq!(surface.hit(row(20, 1)), Action::Complete("t_2".into(), 7));
+    assert_eq!(surface.hit(row(300, 0)), Action::Postpone("t_1".into()));
+    // One row at a time, and the same press again takes the choices back.
+    surface.offer("t_1".into(), NOW);
+    assert_eq!(surface.hit(row(300, 1)), Action::Postpone("t_2".into()));
+    surface.offer("t_1".into(), NOW);
+    assert!(surface.postponing.is_none());
+
+    surface.offer("t_2".into(), NOW);
+    let change = TaskChange::prepare(surface.hit(row(170, 1)), &surface, NOW).unwrap();
+    let request = change.request();
+    assert_eq!((request.method.as_str(), request.path.as_str()), ("PATCH", "/tasks/t_2"));
+    assert_eq!(request.body, Some(json!({"timezone":"UTC","scheduledDate":"2024-03-01","scheduledAt":null,"expectedVersion":7})));
+    let mut written = task("t_2");
+    written["version"] = json!(8);
+    let answer = json!({"status":200,"body":{"task":written}});
+    let refused = json!({"status":409,"body":{"error":{"code":"VERSION_CONFLICT"}}});
+    assert!(!change.accept(&mut surface, &refused, NOW));
+    assert_eq!(surface.data.count, 2);
+    assert!(change.accept(&mut surface, &answer, NOW));
+    assert_eq!((surface.data.count, surface.data.completed, surface.data.tasks.len()), (1, 0, 1));
+    // The row stays where it was, says what became of it and offers the way back.
+    assert_eq!((surface.mode, surface.rows().len()), (Mode::List, 2));
+    assert!(surface.postponing.is_none());
+    assert_eq!(surface.hit(row(300, 1)), Action::Undo("t_2".into()));
+    assert_eq!((surface.hit(row(20, 1)), surface.hit(row(100, 1))), (Action::Ignore, Action::Ignore));
+    let undo = surface.undo("t_2").unwrap().request();
+    assert_eq!((undo.method.as_str(), undo.path.as_str()), ("PATCH", "/tasks/t_2"));
+    assert_eq!(undo.body, Some(json!({"timezone":"UTC","scheduledDate":"2024-02-29","scheduledAt":null,"dueDate":null,"dueAt":null,"reminderAt":null,"expectedVersion":8})));
+
+    // Later today it stays in the list, with its new reminder.
+    surface.collapse();
+    surface.mode = Mode::List;
+    let change = TaskChange::prepare(Action::Move("t_1".into(), 7, When::Tonight), &surface, NOW).unwrap();
+    let mut written = task("t_1");
+    written["version"] = json!(8);
+    written["reminderAt"] = json!("2024-02-29T20:00:00.000Z");
+    written["scheduledAt"] = written["reminderAt"].clone();
+    assert!(change.accept(&mut surface, &json!({"status":200,"body":{"task":written}}), NOW));
+    assert_eq!((surface.data.count, surface.data.tasks[0].version), (1, 8));
+    assert!(surface.data.tasks[0].reminder_label.as_deref().is_some_and(|label| label.contains("20:00")));
+    surface.collapse();
+    // A task that has gone takes its choices along.
+    surface.mode = Mode::List;
+    surface.receipt = None;
+    surface.offer("t_1".into(), NOW);
+    assert!(surface.postponing.is_some());
+    surface.update(today(0, 0), None, false, NOW + 10);
+    assert!(surface.postponing.is_none());
+}
+
+#[test]
+fn rows_dealt_with_keep_their_place_until_the_list_closes_and_can_be_taken_back() {
+    use super::super::{actions::TaskChange, settled::Row};
+    let task = |id: &str, version: u64| json!({"id":id,"title":id,"version":version,"status":"todo","scheduledDate":"2024-02-29"});
+    let boards = |ids: &[(&str, u64)], done: usize| {
+        let mut board = board();
+        board["all"] = ids.iter().map(|(id, version)| task(id, *version)).collect();
+        board["today"]["items"] = ids.iter().map(|(id, version)| json!({"task":task(id, *version),"section":"must"})).collect();
+        board["today"]["completed"] = vec![json!({}); done].into();
+        Snapshot::read(&board, &state(), NOW).unwrap()
+    };
+    let all = [("a", 7), ("b", 7), ("c", 7), ("d", 7), ("e", 7), ("f", 7)];
+    let mut surface = active();
+    surface.data = boards(&all, 0);
+    surface.mode = Mode::List;
+    let shown = |surface: &Surface| surface.rows().iter().map(|row| match row {
+        Row::Open(task) => task.id.clone(),
+        Row::Settled(row) => format!("{}✓", row.task.id),
+    }).collect::<Vec<_>>().join(" ");
+    let finish = |surface: &mut Surface, id: &str| {
+        let change = TaskChange::prepare(Action::Complete(id.into(), 7), surface, NOW).unwrap();
+        assert!(change.accept(surface, &json!({"status":200,"body":{"task":{"id":id,"title":id,"version":8,"status":"done"}}}), NOW));
+    };
+    finish(&mut surface, "b");
+    assert_eq!((shown(&surface).as_str(), surface.data.count), ("a b✓ c d e", 5));
+    // A board read before the change must not bring the row back as it was.
+    surface.update(boards(&all, 0), None, false, NOW + 5);
+    assert_eq!(shown(&surface), "a b✓ c d e");
+    surface.update(boards(&[("a", 7), ("c", 7), ("d", 7), ("e", 7), ("f", 7)], 1), None, false, NOW + 10);
+    finish(&mut surface, "a");
+    assert_eq!((shown(&surface).as_str(), surface.data.count, surface.data.completed), ("a✓ b✓ c d e", 4, 2));
+    // Two were done; the first comes back to its place, the other one stays done.
+    let undo = surface.undo("b").unwrap().request();
+    assert_eq!((undo.method.as_str(), undo.path.as_str(), undo.body), ("POST", "/tasks/b/reopen", Some(json!({"expectedVersion":8}))));
+    surface.undone("b", &json!({"id":"b","version":9,"status":"todo"}));
+    assert_eq!((shown(&surface).as_str(), surface.data.count, surface.data.completed), ("a✓ b c d e", 5, 1));
+    assert_eq!(surface.hit(Point(20, HEADER + ROW + 20)), Action::Complete("b".into(), 9));
+    // Reopened somewhere else it is an ordinary row again, and private titles never stay behind.
+    surface.update(boards(&[("a", 9), ("b", 9)], 0), None, false, NOW + 20);
+    assert_eq!(shown(&surface), "a b");
+    finish_one(&mut surface);
+    let mut private = boards(&[("b", 9)], 1);
+    private.privacy = true;
+    private.tasks.clear();
+    surface.update(private, None, false, NOW + 30);
+    assert!(surface.rows().is_empty());
+
+    // The last one of the day is celebrated, with a way back on the same card.
+    let mut surface = active();
+    surface.data = boards(&[("a", 7)], 3);
+    surface.mode = Mode::List;
+    finish(&mut surface, "a");
+    assert_eq!(surface.mode, Mode::Receipt);
+    let receipt = surface.receipt.as_ref().unwrap();
+    assert!(receipt.cleared && receipt.undo.is_some());
+    assert_eq!((surface.hit(Point(300, 40)), surface.hit(Point(100, 40))), (Action::Undo("a".into()), Action::Collapse));
+    surface.undone("a", &json!({"id":"a","version":9}));
+    assert_eq!(surface.mode, Mode::Bar);
+}
+
+fn finish_one(surface: &mut Surface) {
+    let change = super::super::actions::TaskChange::prepare(Action::Complete("a".into(), 9), surface, NOW).unwrap();
+    assert!(change.accept(surface, &json!({"status":200,"body":{"task":{"id":"a","title":"a","version":10,"status":"done"}}}), NOW));
+}
+
+#[test]
+fn a_focus_session_counts_down_on_the_capsule_and_says_when_it_is_over() {
+    let read = |focus: Value| {
+        let mut state = state();
+        state["quiet"] = json!(focus["paused"] == false);
+        state["focus"] = focus;
+        let mut board = board();
+        board["all"][0]["reminderAt"] = json!("2024-02-29T00:30:00.125Z");
+        Snapshot::read(&board, &state, NOW).unwrap()
+    };
+    let focus = |left: u64, paused: bool| json!({"id":"f_1","version":3,"title":"Draft","durationSeconds":1500,"remainingSeconds":left,"paused":paused});
+    let mut surface = active();
+    surface.data = read(focus(1500, false));
+    let shown = |surface: &Surface, now: u64| match surface.data.cue(now) {
+        Cue::Focus { left, seconds, paused } => (left, seconds, paused),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(shown(&surface, NOW), (25, false, false));
+    assert_eq!(shown(&surface, NOW + 1_000), (25, false, false));
+    assert_eq!(shown(&surface, NOW + 61_000), (24, false, false));
+    assert_eq!(shown(&surface, NOW + 1_441_000), (59, true, false));
+    assert_eq!(surface.data.focusing(NOW), Some(1.));
+    assert_eq!(surface.data.focusing(NOW + 750_000), Some(0.5));
+    // Between two steps nothing is drawn again.
+    assert_eq!(surface.data.focusing(NOW + 751_000), surface.data.focusing(NOW + 754_000));
+    let bar = resting(&surface);
+    assert_eq!((bar.bounds.width, bar.bounds.height), (104, 32));
+    // Paused it stands still, and an approaching reminder may speak up.
+    surface.data = read(focus(700, true));
+    assert_eq!(shown(&surface, NOW + 600_000), (12, false, true));
+    assert_eq!(surface.data.cue(NOW + 1_770_000), Cue::Seconds(30));
+
+    // Its buttons are where the clock is; the rest of the head still moves the bar.
+    surface.mode = Mode::List;
+    assert_eq!((surface.hit(Point(280, 30)), surface.hit(Point(322, 30)), surface.hit(Point(120, 30))), (Action::FocusToggle, Action::FocusFinish, Action::Drag));
+    surface.data.focus = None;
+    assert_eq!(surface.hit(Point(280, 30)), Action::Drag);
+
+    // It ran out by itself: said once. Ended early, or while the list is open: nothing.
+    for (left, mode, told) in [(1, Mode::Bar, true), (300, Mode::Bar, false), (1, Mode::List, false)] {
+        let mut surface = active();
+        surface.mode = mode;
+        surface.data = read(focus(left, false));
+        surface.update(read(Value::Null), None, false, NOW + 1_000);
+        assert_eq!(surface.receipt.as_ref().and_then(|receipt| receipt.news), told.then_some(News::Focused(25)), "{left} {mode:?}");
+        assert_eq!(surface.mode, if told { Mode::Receipt } else { mode });
+    }
+}
+
+#[test]
+fn something_held_over_the_capsule_opens_it_and_nothing_else_takes_it() {
+    let mut surface = active();
+    assert!(surface.takes(NOW));
+    surface.hold(Some(Held::Files(2)), NOW);
+    assert_eq!((surface.mode, surface.held), (Mode::Drop, Some(Held::Files(2))));
+    // Told again and again while it is there; when that stops it closes by itself.
+    surface.hold(Some(Held::Files(2)), NOW + 800);
+    surface.hover(NOW + 1_600, Point(0, 0), false, 5);
+    assert_eq!(surface.mode, Mode::Drop);
+    surface.hover(NOW + 1_700, Point(0, 0), false, 5);
+    assert_eq!((surface.mode, surface.held), (Mode::Bar, None));
+    surface.hold(Some(Held::Text), NOW + 2_000);
+    surface.hold(None, NOW + 2_100);
+    assert_eq!(surface.mode, Mode::Bar);
+    for mode in [Mode::Summary, Mode::Compose, Mode::Error] {
+        surface.mode = mode;
+        assert!(!surface.takes(NOW), "{mode:?}");
+        surface.hold(None, NOW);
+        assert_eq!(surface.mode, mode, "{mode:?}");
+    }
+    surface.mode = Mode::Bar;
+    surface.fullscreen = true;
+    assert!(!surface.takes(NOW));
 }

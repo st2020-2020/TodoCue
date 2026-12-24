@@ -1,4 +1,4 @@
-import type { RefObject } from "react";
+import { useRef, useState, type PointerEvent, type RefObject } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import type { Board } from "@todocue/client";
 import type { Task } from "@todocue/shared";
@@ -6,6 +6,7 @@ import { client } from "./bridge.js";
 import { Gauge, TaskRow } from "./components.js";
 import { menuTriggers, type MenuAnchor } from "./ContextMenu.js";
 import type { DragProjection, TaskGroup } from "./drag.js";
+import { planDate, shiftDate } from "./dates.js";
 import { phrases, translate } from "./i18n.js";
 import { Icon } from "./icons.js";
 import { TaskMetadata } from "./metadata.js";
@@ -17,7 +18,7 @@ import { TodayTimeline } from "./TodayTimeline.js";
 import { OVERDUE_CLEANUP_FROM } from "./triage.js";
 import { motionTokens } from "./tokens.js";
 import type { NotifyInput } from "./toast.js";
-import { WindowsEmpty } from "./WindowsHome.js";
+import { WindowsEmpty, WindowsNext } from "./WindowsHome.js";
 
 type View = "today" | "upcoming" | "all";
 
@@ -26,6 +27,8 @@ export interface RowActions {
   openTask: (task: Task) => void;
   openTaskMenu: (task: Task, anchor: MenuAnchor) => void;
   complete: (task: Task, feedbackDone?: boolean) => Promise<boolean>;
+  /** Offer the moments it can be put off to, next to what was pressed. */
+  postpone: (task: Task, anchor: MenuAnchor) => void;
 }
 
 /**
@@ -47,16 +50,15 @@ export function PanelNext({ next, show, board, language, online, saving, finishi
   actions: RowActions;
 }) {
   const t = translate(language);
-  const { openTask, openTaskMenu, complete } = actions;
+  const { openTask, openTaskMenu, complete, postpone } = actions;
+  if (platform === "windows") return (
+    <WindowsNext task={show ? next : undefined} today={board?.context.today} language={language} disabled={!online || saving}
+      finishing={!!next && finishing.has(next.id)} reduced={reduced} revealRef={revealRef}
+      onOpen={openTask} onMenu={openTaskMenu} onComplete={(task) => void complete(task)} onPostpone={postpone} />
+  );
   return (
     <AnimatePresence initial={false} mode="popLayout">
-    {show && next && (platform === "windows" ? (
-      <motion.section key="next-row" className="win-next" ref={revealRef}>
-        <h3>{t("next")}</h3>
-        <TaskRow task={next} today={board?.context.today} disabled={!online || saving}
-          onOpen={openTask} onMenu={openTaskMenu} onComplete={task => complete(task, true)} />
-      </motion.section>
-    ) : (
+    {show && next && (
       <motion.section
         key="next-card"
         className="tile frost next-card"
@@ -129,7 +131,7 @@ export function PanelNext({ next, show, board, language, online, saving, finishi
           />
         </div>
       </motion.section>
-    ))}
+    )}
     </AnimatePresence>
   );
 }
@@ -145,6 +147,7 @@ export function PanelTaskList({
   groups,
   visibleCount,
   hasNext,
+  nextId,
   completed,
   search,
   onSearch,
@@ -163,6 +166,7 @@ export function PanelTaskList({
   notify,
   onFocusQuickAdd,
   onViewCompleted,
+  onTomorrow,
   triageOffer,
   onTriage,
   onTriageAllToday,
@@ -179,6 +183,8 @@ export function PanelTaskList({
   groups: TaskGroup[];
   visibleCount: number;
   hasNext: boolean;
+  /** The task shown above the list: its height, and so where the list begins, changes with it. */
+  nextId?: string;
   completed: number;
   search: string;
   onSearch: (value: string) => void;
@@ -197,6 +203,7 @@ export function PanelTaskList({
   notify: (input: NotifyInput) => void;
   onFocusQuickAdd: () => void;
   onViewCompleted: () => void;
+  onTomorrow: () => void;
   /** How many left-over tasks the once-a-day prompt offers to sort out (0: no prompt). */
   triageOffer: number;
   onTriage: (kind: "morning" | "overdue") => void;
@@ -213,9 +220,40 @@ export function PanelTaskList({
   const t = translate(language);
   const p = phrases(language);
   const { openTask, openTaskMenu, complete } = actions;
+  // The rows get handlers that never change and always call the latest ones; see TaskRow.
+  const latest = useRef({ actions, onDrag });
+  latest.current = { actions, onDrag };
+  const [row] = useState(() => ({
+    open: (task: Task) => latest.current.actions.openTask(task),
+    menu: (task: Task, anchor: MenuAnchor) => latest.current.actions.openTaskMenu(task, anchor),
+    complete: (task: Task) => latest.current.actions.complete(task, true),
+    drag: new Map<string, (task: Task, event: PointerEvent<HTMLButtonElement>) => void>(),
+  }));
+  const dragFrom = (group: string) => {
+    if (!row.drag.has(group)) row.drag.set(group, (task, event) => latest.current.onDrag(task, group, event));
+    return row.drag.get(group)!;
+  };
+  const minute = Math.floor(Date.now() / 60_000);
+  const nextDay = board ? shiftDate(board.context.today, 1) : "";
+  const tomorrow = board?.upcoming.filter((task) => planDate(task) === nextDay).length ?? 0;
+  let above = 0;
+  // Windows: today's rows say themselves that they are late or due, so their headings only leave a
+  // gap, unless one carries something to press.
+  const quietHeading = (group: TaskGroup) => platform === "windows" && view === "today"
+    && !(group.key.endsWith(":overdue") && group.tasks.length >= OVERDUE_CLEANUP_FROM)
+    && !board?.ordering.groups.some((order) => order.view === view && order.group === group.key && order.taskIds.length > 0);
+  // Windows: what stands between and below the rows glides with them, each on its own. The list as a
+  // whole does not move as well: rows inside something that moves would be carried twice.
+  const glide = platform !== "windows" ? {} : {
+    layout: reduced ? false as const : "position" as const,
+    layoutDependency: `${nextId ?? ""}:${view}:${groups.map((group) => group.tasks.length).join()}`,
+    transition: motionTokens.list,
+  };
   return (
     <motion.section
-      layout="position"
+      // Moves only when what is above it changes height; measured only then.
+      layout={platform === "windows" ? false : "position"}
+      layoutDependency={hasNext}
       transition={reduced ? { duration: 0.12 } : motionTokens.list}
       ref={revealRef}
       className="tile graphite task-list"
@@ -264,19 +302,21 @@ export function PanelTaskList({
         </div>
       )}
       {view === "today" && board && (
-        <div className="today-mode" role="group" aria-label={t("todayLayoutLabel")}>
+        <motion.div className="today-mode" role="group" aria-label={t("todayLayoutLabel")} {...glide}>
+          {platform === "windows" && <strong>{visibleCount > 0 && <>{t("comingUp")}<i>{visibleCount}</i></>}</strong>}
           {(["list", "timeline"] as const).map((layout) => (
             <button
               key={layout}
               type="button"
               aria-pressed={todayLayout === layout}
+              title={platform === "windows" ? layout === "list" ? t("listLayout") : t("timelineLayout") : undefined}
               onClick={() => onTodayLayout(layout)}
             >
-              <Icon name={layout === "list" ? "list" : "timeline"} size={13} />
-              {layout === "list" ? t("listLayout") : t("timelineLayout")}
+              <Icon name={layout === "list" ? "list" : "timeline"} size={platform === "windows" ? 16 : 13} />
+              <span>{layout === "list" ? t("listLayout") : t("timelineLayout")}</span>
             </button>
           ))}
-        </div>
+        </motion.div>
       )}
       <AnimatePresence initial={false} mode="popLayout">
       <TabSwap key={`${view}:${view === "today" ? todayLayout : ""}`} direction={viewDirection} reduced={reduced}>
@@ -306,8 +346,8 @@ export function PanelTaskList({
             title={t("connectFirst")}
           />
         ) : platform === "windows" ? (
-          <WindowsEmpty view={view} language={language} completed={completed}
-            searching={view === "all" && !!search.trim()} />
+          <WindowsEmpty view={view} language={language} completed={completed} onTomorrow={onTomorrow}
+            tomorrow={tomorrow} searching={view === "all" && !!search.trim()} />
         ) : (
           <EmptyState {...emptyCopy(view, !!search.trim(), completed, language)}
             onAction={view !== "upcoming" && !search.trim() ? onFocusQuickAdd : undefined}
@@ -321,7 +361,9 @@ export function PanelTaskList({
           .map((group) => (
             <section key={group.key}>
               {group.label && (
-                <h3
+                <motion.h3
+                  {...glide}
+                  className={quietHeading(group) ? "is-quiet" : undefined}
                   data-drop-group={group.key}
                   data-before-id={group.headId ?? group.tasks[0]?.id ?? ""}
                 >
@@ -366,10 +408,12 @@ export function PanelTaskList({
                       <Icon name="repeat" size={10} />
                     </button>
                   )}
-                </h3>
+                </motion.h3>
               )}
               <TaskWindow
                 tasks={group.tasks}
+                before={(above += group.tasks.length) - group.tasks.length}
+                total={visibleCount}
                 dragging={!!drag}
                 renderTask={task => (
                   <TaskRow
@@ -379,19 +423,20 @@ export function PanelTaskList({
                     }
                     showProject={view !== "all"}
                     compactToday={view === "today"}
+                    day={platform === "windows" && view === "upcoming" ? group.key : undefined}
                     today={board?.context.today}
-                    onDrag={(task, event) =>
-                      onDrag(task, group.key, event)
-                    }
+                    onDrag={dragFrom(group.key)}
                     key={task.id}
                     task={task}
-                    disabled={!online || saving}
+                    // Not while saving: every row would turn grey and back with each change, and
+                    // completing waits its turn anyway.
+                    disabled={!online}
                     completingExternal={finishing.has(task.id)}
-                    onComplete={async (task) => {
-                      return complete(task, true);
-                    }}
-                    onOpen={openTask}
-                    onMenu={openTaskMenu}
+                    onComplete={row.complete}
+                    onOpen={row.open}
+                    onMenu={row.menu}
+                    language={language}
+                    minute={task.scheduledAt ? minute : 0}
                   />
                 )}
               />
@@ -405,7 +450,7 @@ export function PanelTaskList({
       )}
       {view === "today" && todayLayout === "list" && completed > 0 && (
         <div className="completed-today">
-          <div className="completed-today-heading">
+          <motion.div className="completed-today-heading" {...glide}>
             <button
               aria-expanded={completedExpanded}
               aria-label={p.toggleCompletedToday(completedExpanded)}
@@ -413,7 +458,7 @@ export function PanelTaskList({
             >
               <Icon
                 name="chevron"
-                size={10}
+                size={platform === "windows" ? 14 : 10}
                 style={{
                   transform: completedExpanded
                     ? "rotate(90deg)"
@@ -426,7 +471,7 @@ export function PanelTaskList({
             <button onClick={onViewCompleted}>
               {t("viewAll")}
             </button>
-          </div>
+          </motion.div>
           <TaskWindow
             tasks={completedExpanded ? board?.today.completed ?? [] : []}
             renderTask={task => (
@@ -434,10 +479,11 @@ export function PanelTaskList({
                 key={task.id}
                 task={task}
                 today={board?.context.today}
-                disabled={!online || saving}
-                onOpen={openTask}
-                onMenu={openTaskMenu}
-                onComplete={(task) => complete(task, true)}
+                disabled={!online}
+                onOpen={row.open}
+                onMenu={row.menu}
+                onComplete={row.complete}
+                language={language}
               />
             )}
           />

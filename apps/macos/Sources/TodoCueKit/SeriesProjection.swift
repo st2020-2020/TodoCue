@@ -66,6 +66,7 @@ public enum SeriesProjection {
         switch rule {
         case .daily: return true
         case .weekly(let weekdays): return weekdays.contains(CivilDate.isoWeekday(date))
+        case .other: return false // only the tasks the runtime has already created
         }
     }
 }

@@ -14,7 +14,7 @@ import { motionTokens } from "./tokens.js";
 import type { NotifyInput } from "./toast.js";
 import { isTool, toolLabel } from "./Toolbox.js";
 import { isStarting } from "./boardFeed.js";
-import { WindowsHomeHeader } from "./WindowsHome.js";
+import { WindowsViews } from "./WindowsHome.js";
 import type { PanelRoute as Route } from "./panelVisibility.js";
 
 type View = "today" | "upcoming" | "all";
@@ -42,7 +42,6 @@ export function PanelHeader({
   editingPeriodic,
   editingTask,
   connection,
-  syncing,
   retrying,
   onRetry,
   onBack,
@@ -69,7 +68,6 @@ export function PanelHeader({
   /** The task form is editing an existing task (not making a new one). */
   editingTask: boolean;
   connection: ConnectionState;
-  syncing: boolean;
   retrying: boolean;
   onRetry: () => void;
   onBack: () => void;
@@ -96,7 +94,8 @@ export function PanelHeader({
             <Icon name="back" />
           </button>
         )}
-        <span>{route === "settings" ? t("settings") : "TodoCue"}</span>
+        {platform !== "windows" ? <span>{route === "settings" ? t("settings") : "TodoCue"}</span>
+          : route === "list" && <WindowsViews view={view} onView={onView} label={t} language={language} reduced={reduced} />}
         <div
           className="drag-zone"
           aria-hidden="true"
@@ -128,78 +127,58 @@ export function PanelHeader({
           <Icon name="close" />
         </button>
       </div>
-      <AnimatePresence initial={false} mode="popLayout">
+      {/* On Windows each page brings its own heading: the title bar never changes height, so nothing
+          jumps while one page makes way for the next. */}
+      {platform !== "windows" && <AnimatePresence initial={false} mode="popLayout">
       {route === "list" ? (
         <HeaderSwap key="list" reduced={reduced}>
-          {platform === "windows" ? (
-            <WindowsHomeHeader view={view} label={t} onView={onView} language={language}
-              onCompleted={() => onNavigate("completed")} context={board?.context} count={count} completed={completed}
-              online={connection.online || isStarting(connection)} syncing={syncing} />
-          ) : (
-            <>
-              {/* The labels are the switch; the lit orange dot under the current one slides to the new
-                  view (a row of separate dots used to sit beside the labels and read as radio buttons). */}
-              <nav className="tabs view-switch" aria-label={t("taskViews")}>
-                {(["today", "upcoming", "all"] as const).map((tab) => (
-                  <button
-                    key={tab}
-                    onClick={() => onView(tab)}
-                    aria-current={view === tab ? "page" : undefined}
-                    className={view === tab ? "selected" : ""}
-                  >
-                    {t(tab)}
-                    {view === tab && (
-                      <motion.span
-                        className="view-dot"
-                        layoutId={reduced ? undefined : "selected-view"}
-                        transition={motionTokens.snap}
-                      />
-                    )}
-                  </button>
-                ))}
-              </nav>
-              <div className="instrument">
-                <Numeral value={count} />
-                <div className="instrument-caption">
-                  <strong>
-                    {view === "upcoming" ? t("captionUpcoming") : t("captionTodos")}
-                  </strong>
-                  <time>
-                    {view === "today"
-                      ? `${board ? new Intl.DateTimeFormat(language, { month: "long", day: "numeric", weekday: "short", timeZone: board.context.timezone }).format(new Date(board.context.now)) : "—"} · ${t("completed")} ${completed}`
-                      : view === "all"
-                        ? t("byProject")
-                        : t("byPlanDate")}
-                  </time>
-                </div>
+          <>
+            {/* The labels are the switch; the lit orange dot under the current one slides to the new
+                view (a row of separate dots used to sit beside the labels and read as radio buttons). */}
+            <nav className="tabs view-switch" aria-label={t("taskViews")}>
+              {(["today", "upcoming", "all"] as const).map((tab) => (
+                <button
+                  key={tab}
+                  onClick={() => onView(tab)}
+                  aria-current={view === tab ? "page" : undefined}
+                  className={view === tab ? "selected" : ""}
+                >
+                  {t(tab)}
+                  {view === tab && (
+                    <motion.span
+                      className="view-dot"
+                      layoutId={reduced ? undefined : "selected-view"}
+                      transition={motionTokens.snap}
+                    />
+                  )}
+                </button>
+              ))}
+            </nav>
+            <div className="instrument">
+              <Numeral value={count} />
+              <div className="instrument-caption">
+                <strong>
+                  {view === "upcoming" ? t("captionUpcoming") : t("captionTodos")}
+                </strong>
+                <time>
+                  {view === "today"
+                    ? `${board ? new Intl.DateTimeFormat(language, { month: "long", day: "numeric", weekday: "short", timeZone: board.context.timezone }).format(new Date(board.context.now)) : "—"} · ${t("completed")} ${completed}`
+                    : view === "all"
+                      ? t("byProject")
+                      : t("byPlanDate")}
+                </time>
               </div>
-            </>
-          )}
+            </div>
+          </>
         </HeaderSwap>
       ) : (
         route !== "detail" && (
           <HeaderSwap key={route} reduced={reduced}>
-          <h1 className="page-heading">
-            {isTool(route) ? toolLabel(route, language) : route === "settings"
-              ? t("preferences")
-              : route === "calendar"
-                ? t("calendar")
-                : route === "completed"
-                  ? t("completed")
-                  : route === "periodic"
-                    ? t("periodicReminders")
-                    : route === "periodicForm"
-                      ? editingPeriodic
-                        ? t("editPeriodic")
-                        : t("addReminder")
-                      : editingTask
-                        ? t("edit")
-                        : t("rememberOne")}
-          </h1>
+          <PageHeading route={route} language={language} editingPeriodic={editingPeriodic} editingTask={editingTask} />
           </HeaderSwap>
         )
       )}
-      </AnimatePresence>
+      </AnimatePresence>}
       {/* A slow start is not a failure: the banner waits for one. */}
       {!connection.online && (!isStarting(connection) || retrying) && (
         <OfflineBanner
@@ -214,14 +193,42 @@ export function PanelHeader({
   );
 }
 
+/** What the current page is called. */
+export function PageHeading({ route, language, editingPeriodic, editingTask }: {
+  route: Route; language: string; editingPeriodic: boolean; editingTask: boolean;
+}) {
+  const t = translate(language);
+  return (
+    <h1 className="page-heading">
+      {isTool(route) ? toolLabel(route, language) : route === "settings"
+        ? t("preferences")
+        : route === "calendar"
+          ? t("calendar")
+          : route === "completed"
+            ? t("completed")
+            : route === "periodic"
+              ? t("periodicReminders")
+              : route === "periodicForm"
+                ? editingPeriodic
+                  ? t("editPeriodic")
+                  : t("addReminder")
+                : editingTask
+                  ? t("edit")
+                  : t("rememberOne")}
+    </h1>
+  );
+}
+
 /** The "more" menu under the header. Every choice closes it; hovering away closes it too. */
-export function PanelHeaderMenu({ reduced, language, online, pinned, onTogglePin, onOpenCalendar, onKeyCard, onClose, onNewTask, onNewPeriodic, onNavigate, onRefresh, onNotify, onError }: {
+export function PanelHeaderMenu({ extra, reduced, language, online, pinned, onTogglePin, onOpenCalendar, onKeyCard, onClose, onNewTask, onNewPeriodic, onNavigate, onRefresh, onNotify, onError }: {
   language: string;
   online: boolean;
   pinned: boolean;
   onTogglePin: () => void;
   onOpenCalendar: () => void;
   onKeyCard: () => void;
+  /** What only one platform offers here. */
+  extra?: ReactNode;
   reduced: boolean;
   onClose: () => void;
   onNewTask: () => void;
@@ -274,6 +281,7 @@ export function PanelHeaderMenu({ reduced, language, online, pinned, onTogglePin
         <Icon name="repeat" />
         {t("periodicRemindersMenu")}
       </button>
+      {extra}
       <button
         onClick={() => {
           onOpenCalendar();
@@ -282,7 +290,7 @@ export function PanelHeaderMenu({ reduced, language, online, pinned, onTogglePin
       >
         <Icon name="calendar" />
         {t("openCalendar")}
-        <kbd className="header-menu-shortcut">{chord("⇧K")}</kbd>
+        <kbd className="header-menu-shortcut">{chord(platform === "windows" ? "Shift+K" : "⇧K")}</kbd>
       </button>
       <button
         role="menuitemcheckbox"
@@ -344,7 +352,7 @@ export function PanelHeaderMenu({ reduced, language, online, pinned, onTogglePin
           onClose();
         }}
       >
-        ↓ {t("exportJson")}
+        {platform === "windows" ? <Icon name="download" size={14} /> : "↓"} {t("exportJson")}
       </button>
       <div className="header-menu-scale" role="group" aria-label={t("textSize")}>
         <span>{t("textSize")}</span>

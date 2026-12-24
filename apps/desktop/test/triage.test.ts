@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { Board } from "@todocue/client";
 import type { Task } from "@todocue/shared";
-import { leftovers, markTriaged, moveTo, nextMonday, triageDue, triageTarget } from "../src/triage.js";
+import { nextMonday } from "../src/postpone.js";
+import { leftovers, markTriaged, moveTo, triageDue, triageTarget } from "../src/triage.js";
 
 const zone = "Asia/Shanghai";
 function task(patch: Partial<Task> = {}): Task {

@@ -102,7 +102,8 @@ describe("reschedule commands and controls", () => {
       expect(restored).toMatchObject({ scheduledAt: task.scheduledAt, reminderAt: task.reminderAt, dueAt: task.dueAt });
       expect(engine.listReminders({ status: "pending" }).map(item => item.fireAt)).toEqual([task.reminderAt]);
       const { task: again } = await taskCommands.tomorrow(restored, "2026-03-08");
-      expect(again).toMatchObject({ scheduledAt: after.scheduledAt, reminderAt: after.reminderAt, dueAt: after.dueAt });
+      // The reminder goes along, and so does a deadline of today.
+      expect(again).toMatchObject({ scheduledAt: after.scheduledAt, reminderAt: after.reminderAt, dueDate: "2026-03-09", dueAt: null });
       engine.updateTask(task.id, { title: "Changed elsewhere" });
       await expect(taskCommands.undoReschedule(rescheduleUndo(restored, again))).rejects.toMatchObject({ code: "VERSION_CONFLICT" });
       expect(engine.getTask(task.id)).toMatchObject({ title: "Changed elsewhere", reminderAt: again.reminderAt });

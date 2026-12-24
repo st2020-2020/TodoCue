@@ -1,0 +1,60 @@
+/* The weekly review. One colour per measure: green is done, blue is time focused. Both pairs are
+   checked for contrast and for colour blindness against the card behind them. */
+.review {
+  --review-done: #0b7f63;
+  --review-focus: #1f62ea;
+  --review-track: #80808026;
+  display: grid;
+  gap: 8px;
+}
+@media (prefers-color-scheme: dark) {
+  .review { --review-done: #1fa884; --review-focus: #3f7ff0; }
+}
+.review section { min-width: 0; margin: 0; padding: 14px; border-radius: var(--r-lg, 16px); background: color-mix(in srgb, var(--text) 5%, transparent); }
+.review ul { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.review h3 { display: flex; align-items: center; justify-content: space-between; margin: 0 0 8px; }
+.review h4 { margin: 10px 0 2px; font-size: var(--fs-sm); font-weight: 500; color: var(--muted); }
+.review-quiet { color: var(--muted); }
+.review-week { display: flex; align-items: center; gap: 4px; min-height: 36px; }
+.review-week strong { font-weight: 600; font-variant-numeric: tabular-nums; }
+.review-week .is-next svg { transform: scaleX(-1); }
+.review-now { margin-left: auto; padding: 0 10px; min-height: 28px; border-radius: 14px; font-size: var(--fs-sm); font-weight: 400; color: var(--orange); }
+
+.review-sum { display: grid; grid-template-columns: auto auto; justify-content: space-between; gap: 14px; }
+.review-sum p { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 4px; margin: 0; font-size: var(--fs-sm); }
+.review-number { font-size: 34px; line-height: 42px; font-weight: 600; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.review-sum small { color: var(--muted); }
+
+.review-legend { display: flex; gap: 14px; margin-bottom: 6px; font-size: var(--fs-xs); color: var(--muted); }
+.review-legend span { display: flex; align-items: center; gap: 6px; }
+.review-legend span::before { content: ""; width: 8px; height: 8px; border-radius: 3px; background: var(--review-done); }
+.review-legend .is-focus::before { background: var(--review-focus); }
+.review-columns { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
+.review-day { display: grid; gap: 8px; min-width: 0; padding: 6px 2px 4px; border-radius: 12px; }
+/* The room for the number is outside the area the bars are measured in, so their heights stay true. */
+.review-plot { height: 78px; padding-top: 18px; border-bottom: 1px solid var(--review-track); }
+.review-plot.is-focus { height: 62px; }
+.review-area { position: relative; display: block; height: 100%; }
+.review-plot i { position: absolute; left: calc(50% - 8px); bottom: 0; width: 16px; border-radius: 4px 4px 0 0; background: var(--review-done); transform-origin: bottom; }
+.review-plot.is-focus i { background: var(--review-focus); }
+.review-value { position: absolute; left: -4px; right: -4px; text-align: center; font-size: 11px; line-height: 16px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.review-weekday { justify-self: center; min-width: 24px; padding: 0 4px; border-radius: 12px; font-size: var(--fs-xs); line-height: 24px; color: var(--muted); }
+.review-day:hover { background: var(--review-track); }
+.review-day[aria-pressed="true"] { background: var(--review-track); }
+.review-day[aria-pressed="true"] .review-value, .review-day:hover .review-value { color: var(--text); }
+.review-day.is-today .review-weekday { background: var(--text); color: var(--frost); font-weight: 600; }
+.review-day.is-ahead { opacity: 0.5; }
+
+.review-projects li { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; padding: 6px 0; }
+.review-project { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.review-count { font-variant-numeric: tabular-nums; }
+.review-count small { color: var(--muted); }
+.review-track { grid-column: 1 / -1; height: 6px; border-radius: 3px; background: var(--review-track); overflow: hidden; }
+.review-track i { display: block; height: 100%; border-radius: 3px; background: var(--review-done); transform-origin: left; }
+.review-tasks li { display: flex; align-items: center; gap: 10px; min-height: 48px; }
+.review-title { flex: 1; min-width: 0; padding: 4px 0; text-align: start; overflow-wrap: anywhere; }
+.review-title small { display: block; color: var(--muted); }
+.review-title:hover { color: var(--orange); }
+.review-done li { display: flex; align-items: center; gap: 10px; min-height: 32px; }
+.review-done svg { flex: none; color: var(--review-done); }
+.review-foot { display: flex; align-items: center; gap: 12px; padding: 4px 0; color: var(--muted); font-size: var(--fs-sm); }

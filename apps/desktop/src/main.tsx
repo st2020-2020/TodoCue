@@ -8,7 +8,7 @@ import { CaptureBar } from "./CaptureBar.js";
 import { installContextMenuGuard } from "./contextGuard.js";
 import "./style.css";
 import "./windows.css";
-import "./dinggaoTools.css";
+import "./windowsTools.css";
 
 const surface = new URLSearchParams(location.search).get("surface");
 const notch = surface === "notch";

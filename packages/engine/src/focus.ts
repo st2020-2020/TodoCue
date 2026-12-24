@@ -4,6 +4,7 @@ import Database from "better-sqlite3";
 import { TodoCueError, type TaskStatus } from "@todocue/shared";
 import type { SqliteDatabase } from "./db.js";
 import type { TaskEngine } from "./engine.js";
+import { logFocus } from "./review.js";
 
 const SESSION_KEY = "focus.session";
 export const MAX_FOCUS_MINUTES = 1440;
@@ -180,6 +181,7 @@ export class FocusStore {
     const elapsedMs = elapsed(session, now);
     const task = taskFor(this.engine.db, session.taskId);
     if (task && session.taskId) addSpent(this.engine.db, "", session.taskId, elapsedMs);
+    logFocus(this.engine, session.taskId, elapsedMs, now);
     sessions.active = null;
     sessions.last = {
       ...session, runningSince: null, elapsedMs, reason, endedAt: now,
@@ -248,7 +250,11 @@ export class FocusStore {
       const due = deadline(session);
       if (session.taskId && !task) {
         const trash = this.engine.db.prepare("SELECT deleted_at FROM trash_tasks WHERE id = ?").get(session.taskId) as { deleted_at: string } | undefined;
-        if (trash) addSpent(this.engine.db, "trash_", session.taskId, elapsed(session, Date.parse(trash.deleted_at)));
+        if (trash) {
+          const deletedAt = Date.parse(trash.deleted_at);
+          addSpent(this.engine.db, "trash_", session.taskId, elapsed(session, deletedAt));
+          logFocus(this.engine, session.taskId, elapsed(session, deletedAt), deletedAt);
+        }
         sessions.active = null;
       } else if (session.taskId && task?.status !== "todo") this.finish(sessions, session, now, "task");
       else if (due !== null && now >= due) this.finish(sessions, session, due, "elapsed");

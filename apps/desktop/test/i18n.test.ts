@@ -9,6 +9,8 @@ import { testResultLabel } from "../src/notification.js";
 
 const text: [TextKey, string, string][] = [
   ["today", "今天", "Today"],
+  ["letGo", "不做了，任务已取消", "Let go; the task is cancelled"],
+  ["rethink", "换个办法", "Rethink"],
   ["upcoming", "即将到来", "Upcoming"],
   ["all", "全部", "All"],
   ["next", "下一步", "Next up"],
@@ -102,7 +104,7 @@ const text: [TextKey, string, string][] = [
   ["completedToday", "今天已完成", "Completed today"],
   ["remindersCenter", "提醒中心", "Reminders"],
   ["notchSnoozed", "将在 10 分钟后提醒", "Reminder set for 10 minutes from now"],
-  ["rescheduledTomorrow", "已改期到明天", "Rescheduled to tomorrow"],
+  ["rescheduledTomorrow", "已推迟到明天", "Moved to tomorrow"],
   ["bandOffline", "TodoCue 离线，打开快览", "TodoCue is offline. Open quick look."],
   ["openQuickLook", "打开今天的快览", "Open today's quick look"],
   ["notchToday", "今天", "Today"],
@@ -114,7 +116,7 @@ const text: [TextKey, string, string][] = [
   ["waitingForYou", "待你回应", "Waiting for you"],
   ["remindInTen", "10 分钟后提醒", "Remind in 10 minutes"],
   ["tomorrow", "明天", "Tomorrow"],
-  ["moveToTomorrow", "改期到明天", "Move to tomorrow"],
+  ["moveToTomorrow", "推迟到明天", "Put off until tomorrow"],
   ["allClearToday", "今天已清空", "All clear today"],
   ["nothingPlannedToday", "今天还没有安排", "Nothing planned today"],
   ["notchEmptyHint", "在下方记一件事，回车就加到今天。", "Add a task below, then press Enter."],
@@ -145,6 +147,8 @@ const text: [TextKey, string, string][] = [
   ["windowsNotificationSubmitted", "已提交给 Windows。若未弹出，请查看通知中心，并检查 TodoCue 的通知横幅和勿扰设置。", "Submitted to Windows. If no banner appears, check Notification Center, TodoCue’s banners and Do not disturb."],
   ["allDay", "全天", "All day"],
   ["pageUnavailable", "暂时无法打开此页。请返回重试，或重新启动 TodoCue。", "Unable to open this page. Go back and try again or restart TodoCue."],
+  ["comingUp", "接下来", "Up next"],
+  ["unplanned", "已移出今天，在「全部」里能找到", "Off today. Find it in All."],
   ["listLayout", "清单", "List"],
   ["timelineLayout", "时间轴", "Timeline"],
   ["todayLayoutLabel", "今天的显示方式", "Show today as"],
@@ -169,6 +173,7 @@ const text: [TextKey, string, string][] = [
 
 const phrased: [TemplateKey, unknown[], string, string][] = [
   ["completedTask", ["Plan"], "已完成「Plan」", "Completed “Plan”"],
+  ["putOffAgain", ["Plan", 3], "Plan，第\u00a03\u00a0次", "Plan (3 times now)"],
   ["deletedTask", ["Plan"], "已删除「Plan」", "Deleted “Plan”"],
   ["addedTask", ["Plan"], "已添加「Plan」", "Added “Plan”"],
   ["movedTo", ["2026-01-02"], "已改期到 2026-01-02", "Moved to 2026-01-02"],
