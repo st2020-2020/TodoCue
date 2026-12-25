@@ -23,8 +23,8 @@ const config = mergeConfig(base, {
   }],
 });
 (config.resolve!.alias as Record<string, string>)["@todocue/engine"] = bridge;
-// The TypeScript host's own half of phone reminders; the native one is tested in crates/todocue-server/test.
-config.test!.exclude = ["packages/server/test/phone-delivery.test.ts", "**/node_modules/**"];
+// The TypeScript host's own half of phone reminders and of syncing; the native ones are tested in crates/todocue-server/test.
+config.test!.exclude = ["packages/server/test/phone-delivery.test.ts", "packages/server/test/sync.test.ts", "**/node_modules/**"];
 config.test!.include = ["packages/engine/test/**/*.test.ts", "packages/server/test/**/*.test.ts", "crates/core-node/*.test.ts"];
 // These spy on methods inside the TypeScript engine. What they protect is tested against the Rust
 // core in crates/core-node/scheduler-host.test.ts (the first one is about a cache it does not have).

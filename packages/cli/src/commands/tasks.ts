@@ -5,7 +5,8 @@ import { randomUUID } from "node:crypto";
 import { TodoCueError, type CreateTaskInput, type Priority, type SnoozeInput, type UpdateTaskInput } from "@todocue/shared";
 import { formatLocal } from "@todocue/engine";
 import type { TodoCueClient } from "@todocue/server";
-import { formatReminderLine, formatReview, formatSeriesLine, formatTaskDetail, formatTaskLine, print, whenOf, type OutputOptions } from "../output.js";
+import { formatReminderLine, formatReview,
+  formatSync, formatSeriesLine, formatTaskDetail, formatTaskLine, print, whenOf, type OutputOptions } from "../output.js";
 import { parseRepeat, resolveDate, resolveInstant } from "../timeargs.js";
 
 type Ctx = { client: () => TodoCueClient; out: () => OutputOptions };
@@ -321,6 +322,16 @@ export function registerTaskCommands(program: Command, ctx: Ctx): void {
       const client = ctx.client();
       const review = await client.review(opts.date ? resolveDate(opts.date, await client.context()) : undefined);
       print(ctx.out(), review, () => formatReview(review));
+    });
+
+  program
+    .command("sync")
+    .description("syncing with other computers: where, when, and which ones")
+    .option("--now", "sync first")
+    .action(async (opts) => {
+      const client = ctx.client();
+      const sync = opts.now ? await client.runSync() : await client.sync();
+      print(ctx.out(), sync, () => formatSync(sync));
     });
 
   program

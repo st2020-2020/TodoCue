@@ -84,6 +84,17 @@ export function openDatabase(opts: { path: string; backupDir?: string; log?: (me
   return { db, path: opts.path, ...db.opened };
 }
 
+/** Sync records in Rust; carrying them is the server's part. */
+export class SyncStore {
+  constructor(private readonly engine: TaskEngine) {}
+  exchange = (me: string, others: unknown[]) => this.engine.call("sync.exchange", me, others);
+  records = (since = 0, by?: string) => this.engine.call("sync.records", since, by ?? null);
+  rev = (): number => this.records(Number.MAX_SAFE_INTEGER).rev;
+  reset() { this.engine.call("sync.reset"); }
+  content = (id: string): Buffer | null => this.engine.call("sync.content", id);
+  store = (id: string, content: Buffer) => this.engine.call("sync.store", id, [...content]);
+}
+
 /** Periodic rules in Rust; only awaiting the notifier stays here, as it will in the server. */
 export class PeriodicStore {
   constructor(private readonly engine: TaskEngine) {}

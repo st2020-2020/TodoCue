@@ -35,7 +35,7 @@ interface Address {
 const refuse = (message: string) => TodoCueError.validation(message, { field: "address" });
 
 /** Hosts that stay on this computer or the local network, where plain http is acceptable. */
-function isLocal(host: string): boolean {
+export function isLocalHost(host: string): boolean {
   if (host === "localhost" || host.endsWith(".local")) return true;
   const [a, b, ...rest] = host.split(".").map((part) => (/^\d{1,3}$/.test(part) ? Number(part) : NaN));
   if (rest.length !== 2 || [a, b, ...rest].some((part) => Number.isNaN(part))) return false;
@@ -52,7 +52,7 @@ export function phoneAddress(input: string): Address {
   if (!match) throw refuse("Paste the full address from the push service, starting with https://");
   const [, scheme, name, port = "", at = "/", query = ""] = match;
   const host = name!.toLowerCase();
-  if (scheme === "http" && !isLocal(host)) throw refuse("The address must start with https://");
+  if (scheme === "http" && !isLocalHost(host)) throw refuse("The address must start with https://");
   const address = { text, origin: `${scheme}://${host}${port}`, host, path: at, query };
   if (!complete(address)) throw refuse("This address is incomplete; copy it again from the push service");
   return address;

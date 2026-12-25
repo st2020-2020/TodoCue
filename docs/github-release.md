@@ -30,9 +30,24 @@ Mac 包由 `npm run desktop:macos -- --release` 构建，路径 `apps/desktop/bu
 
 Windows 使用 `npm run windows:build -- --release`，为当前架构生成两种当前用户 NSIS 安装包及各自的 `.sha256`。两者内置相同的 Node、SQLite 和通知助手。精简在线包在缺少 WebView2 时联网下载运行时；完整离线包自带 WebView2 安装程序。非发布构建可用 `npm run windows:build -- --online-only` 或 `npm run windows:build -- --offline-only`。CI 先安装在线包，再用离线包覆盖重装。不能用 x64 外壳或模拟运行代替 ARM64 原生 Node/SQLite SQL 检查。
 
-Windows 包没有 Authenticode 签名，版本说明必须写明。应用仅在用户点击时查询本仓库的正式版；下载和安装也要用户各点一次，下载后与 `SHA256SUMS` 核对一致才会运行。资产名称和 `SHA256SUMS` 是应用内更新的约定，不能改名。安装前核对可信发布页的 `SHA256SUMS`，退出应用并备份完整数据目录。安装器禁止直接降级；如需回退，先另存新版数据，再卸载新版、恢复升级前的数据副本并安装旧版。不要用旧程序直接打开迁移过的数据库。
+Windows 包默认没有 Authenticode 签名，版本说明必须写明；配置证书后见下文「Windows 签名配置」。应用仅在用户点击时查询本仓库的正式版；下载和安装也要用户各点一次，下载后与 `SHA256SUMS` 核对一致才会运行。资产名称和 `SHA256SUMS` 是应用内更新的约定，不能改名。安装前核对可信发布页的 `SHA256SUMS`，退出应用并备份完整数据目录。安装器禁止直接降级；如需回退，先另存新版数据，再卸载新版、恢复升级前的数据副本并安装旧版。不要用旧程序直接打开迁移过的数据库。
 
 Mac 安装冒烟 `scripts/smoke-macos-install.mjs` 仅允许可弃用的 GitHub macOS runner，禁止在开发用户运行；Windows 冒烟同样仅用于可弃用用户。两者自建中文/空格数据目录，不操作个人生产数据库。Mac 检查打包副本 bootstrap、CLI 所属目录、附件、幂等、后台重启、非默认端口、卸载保留数据。
+
+## Windows 签名配置
+
+不配置就不签名，行为和以前一样。签名由 `scripts/windows-signing.mjs` 完成：打包时程序、后台、命令行、通知程序、卸载程序和安装包都会签，带时间戳，证书到期后已经发出的安装包仍然有效。三种方式选一种：
+
+| 方式 | 本机环境变量 | GitHub Secrets |
+| --- | --- | --- |
+| 证书文件 | `TODOCUE_SIGN_PFX`、`TODOCUE_SIGN_PFX_PASSWORD` | `WINDOWS_CERTIFICATE`（PFX 的 Base64）、`WINDOWS_CERTIFICATE_PASSWORD` |
+| 证书在系统证书库或硬件密钥里 | `TODOCUE_SIGN_THUMBPRINT` | 不适用，只能在插着密钥的电脑上打包 |
+| 云签名服务的命令行 | `TODOCUE_SIGN_COMMAND`，文件位置写 `%1` | `WINDOWS_SIGN_COMMAND`，服务要求的密钥另行配置 |
+
+- 时间戳服务器默认 DigiCert，可用 `TODOCUE_SIGN_TIMESTAMP` 更换。
+- 现在新买的代码签名证书，私钥一般只能放在硬件密钥或云端，多数情况要用后两种方式。开源项目可以先问问有没有免费的签名服务，条件和价格以对方当时的说明为准。
+- 刚开始用新证书签名时，Windows 仍可能提示一段时间，下载的人多了才会消失。
+- 打包结束会打印每个安装包由谁签名；配置了证书却没有签上会直接报错。签名后更新版本说明里「没有签名」的句子。
 
 ## Mac 签名配置
 

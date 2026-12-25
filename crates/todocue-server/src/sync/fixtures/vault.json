@@ -1,0 +1,12 @@
+{
+  "format": 1,
+  "id": "de9a8768-c0f0-4b1c-993e-012eeed47ee1",
+  "kdf": {
+    "name": "scrypt",
+    "N": 32768,
+    "r": 8,
+    "p": 1,
+    "salt": "PGz2XtIgrJp+e6SuQf/M1A=="
+  },
+  "check": "VENTMUEiayCmlpIrDJxMmqzdEHnuXAXC67e16MpGiUsW7uuQ4cvNaZAVnk6oZ0UHX3+t9OACtVhKBnY="
+}

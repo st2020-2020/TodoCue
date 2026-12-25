@@ -17,6 +17,7 @@ const ReminderPolicy = lazy(() => import("./ReminderPolicy.js").then(module => (
 const Protection = lazy(() => import("./Protection.js").then(module => ({ default: module.Protection })));
 const Outlook = lazy(() => import("./Outlook.js").then(module => ({ default: module.Outlook })));
 const Activity = lazy(() => import("./Activity.js").then(module => ({ default: module.Activity })));
+const Sync = lazy(() => import("./Sync.js").then(module => ({ default: module.Sync })));
 const Updates = lazy(() => import("./Updates.js").then(module => ({ default: module.Updates })));
 
 const tools = {
@@ -34,6 +35,7 @@ const tools = {
   policy: ["snooze", "勿扰与隐私", "Quiet hours & privacy", "提醒策略 静音 notifications mute"],
   protection: ["trash", "回收站与备份", "Trash & backups", "恢复 还原 restore"],
   activity: ["sparkle", "AI 与命令行改动", "AI & command-line changes", "撤销 MCP Claude agent 助手 undo"],
+  sync: ["laptop", "多台电脑同步", "Sync computers", "OneDrive 坚果云 WebDAV 网盘 云 cloud nutstore"],
   updates: ["download", "检查更新", "Check for updates", "版本 release"],
 } satisfies Record<string, [IconName, string, string, string?]>;
 
@@ -46,7 +48,7 @@ const families: { icon: IconName; name: [string, string]; hint: [string, string]
   { icon: "check", name: ["步骤与资料", "Steps & links"], hint: ["拆成几步、模板、链接和等待", "Steps, templates, links and waiting"], pages: [["checklists", "步骤与模板", "Steps"], ["workflow", "链接与等待", "Links"]] },
 ];
 /** These live in the settings; here they only turn up when searched for. */
-const inSettings: ToolId[] = ["outlook", "policy", "protection", "updates"];
+const inSettings: ToolId[] = ["outlook", "policy", "protection", "sync", "updates"];
 export function isTool(route: string): route is ToolId {
   return Object.hasOwn(tools, route);
 }
@@ -165,6 +167,7 @@ function ToolPage(props: ToolboxProps) {
     case "outlook": return <div className="tool-page"><Outlook {...props} /></div>;
     case "policy": return <div className="tool-page"><ReminderPolicy {...props} /></div>;
     case "protection": return <Protection {...props} />;
+    case "sync": return <div className="tool-page"><Sync {...props} /></div>;
     case "updates": return <div className="tool-page"><Updates {...props} /></div>;
     case "activity": return <Activity {...props} />;
   }

@@ -1,13 +1,23 @@
+use sha2::{Digest, Sha256};
 use std::fmt::Write;
 
-fn random<const N: usize>() -> [u8; N] {
+const ALPHABET: &[u8; 32] = b"0123456789abcdefghjkmnpqrstvwxyz";
+
+pub fn random<const N: usize>() -> [u8; N] {
     let mut bytes = [0; N];
     getrandom::fill(&mut bytes).expect("system randomness");
     bytes
 }
 /// Lowercase, without the look-alikes i, l, o and u.
 fn token<const N: usize>() -> String {
-    random::<N>().iter().map(|b| b"0123456789abcdefghjkmnpqrstvwxyz"[(b % 32) as usize] as char).collect()
+    letters(&random::<N>())
+}
+fn letters(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| ALPHABET[(b % 32) as usize] as char).collect()
+}
+/// The same on every computer: each one generates the instances of a synced series by itself.
+pub fn occurrence(series: &str, date: &str) -> String {
+    format!("t_{}", letters(&Sha256::digest(format!("{series}:{date}"))[..14]))
 }
 pub fn task() -> String {
     format!("t_{}", token::<14>())

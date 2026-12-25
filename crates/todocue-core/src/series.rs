@@ -170,27 +170,38 @@ impl Engine {
             updated_at: now,
         };
         self.tx(|| {
-            let (kind, weekdays, data) = series.rule.columns();
-            self.run(
-                "INSERT INTO series (id, title, notes, project, priority, estimate_minutes, rule_kind, weekdays, rule_data, scheduled_time,
-             reminder_time, timezone, start_date, end_date, status, stopped_at, generated_through, version, created_at, updated_at)
-           VALUES (:id, :title, :notes, :project, :priority, :estimate, :kind, :weekdays, :data, :scheduled_time,
-             :reminder_time, :timezone, :start, :end, 'active', NULL, NULL, 1, :now, :now)",
-                named_params! {
-                    ":id": series.id, ":title": series.title, ":notes": series.notes, ":project": series.project,
-                    ":priority": series.priority, ":estimate": series.estimate_minutes,
-                    ":kind": kind, ":weekdays": weekdays, ":data": data,
-                    ":scheduled_time": series.scheduled_time, ":reminder_time": series.reminder_time,
-                    ":timezone": series.timezone, ":start": series.start_date, ":end": series.end_date,
-                    ":now": series.created_at,
-                },
-            )?;
+            self.save_series(&series, true)?;
             self.queue("series.created", Some(&series.id), None);
             let mut tasks = self.generate(&series)?;
             let first = tasks.len().min(1);
             self.stamp_origin(&mut tasks[..first], origin)?;
             Ok((self.series(&series.id)?, tasks))
         })
+    }
+
+    pub(crate) fn save_series(&self, s: &Series, insert: bool) -> Result<()> {
+        let (kind, weekdays, data) = s.rule.columns();
+        self.run(
+            if insert {
+                "INSERT INTO series (id, title, notes, project, priority, estimate_minutes, rule_kind, weekdays, rule_data, scheduled_time,
+             reminder_time, timezone, start_date, end_date, status, stopped_at, generated_through, version, created_at, updated_at)
+           VALUES (:id, :title, :notes, :project, :priority, :estimate, :kind, :weekdays, :data, :scheduled_time,
+             :reminder_time, :timezone, :start, :end, :status, :stopped, :through, :version, :created, :updated)"
+            } else {
+                "UPDATE series SET title=:title, notes=:notes, project=:project, priority=:priority, estimate_minutes=:estimate,
+             rule_kind=:kind, weekdays=:weekdays, rule_data=:data, scheduled_time=:scheduled_time, reminder_time=:reminder_time,
+             timezone=:timezone, start_date=:start, end_date=:end, status=:status, stopped_at=:stopped, generated_through=:through,
+             version=:version, created_at=:created, updated_at=:updated WHERE id=:id"
+            },
+            named_params! {
+                ":id": s.id, ":title": s.title, ":notes": s.notes, ":project": s.project, ":priority": s.priority,
+                ":estimate": s.estimate_minutes, ":kind": kind, ":weekdays": weekdays, ":data": data,
+                ":scheduled_time": s.scheduled_time, ":reminder_time": s.reminder_time, ":timezone": s.timezone,
+                ":start": s.start_date, ":end": s.end_date, ":status": s.status, ":stopped": s.stopped_at,
+                ":through": s.generated_through, ":version": s.version, ":created": s.created_at, ":updated": s.updated_at,
+            },
+        )?;
+        Ok(())
     }
 
     /// Instances after today are cancelled; today's and the history stay.
@@ -273,13 +284,17 @@ impl Engine {
             }
         }
         for day in days {
-            if !self.exists("SELECT 1 FROM tasks WHERE series_id = ? AND occurrence_date = ?", [&series.id, &day])? {
+            let id = ids::occurrence(&series.id, &day);
+            // A deleted instance waits in the Trash under the id its replacement would get.
+            let taken = self.exists("SELECT 1 FROM tasks WHERE series_id = ? AND occurrence_date = ?", [&series.id, &day])?
+                || self.exists("SELECT 1 FROM trash_tasks WHERE id = ?", [&id])?;
+            if !taken {
                 let at = |clock: &Option<String>| {
                     clock.as_ref().map(|clock| time::local_to_utc(&day, clock, &series.timezone)).transpose()
                 };
                 let scheduled_at = at(&series.scheduled_time)?;
                 let task = Task {
-                    id: ids::task(),
+                    id,
                     title: series.title.clone(),
                     notes: series.notes.clone(),
                     project: series.project.clone(),

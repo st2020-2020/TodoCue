@@ -9,7 +9,7 @@ use rusqlite::{params, Connection};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
-pub const CURRENT_SCHEMA_VERSION: i64 = 10;
+pub const CURRENT_SCHEMA_VERSION: i64 = 11;
 
 type Migration = (i64, &'static str, fn(&Connection) -> Result<()>);
 
@@ -19,7 +19,7 @@ macro_rules! sql {
     };
 }
 
-const MIGRATIONS: [Migration; 10] = [
+const MIGRATIONS: [Migration; 11] = [
     (1, "initial", sql!("01_initial")),
     (2, "task_attachments_and_reminder_cues", sql!("02_task_attachments_and_reminder_cues")),
     (3, "list_ordering", sql!("03_list_ordering")),
@@ -30,6 +30,7 @@ const MIGRATIONS: [Migration; 10] = [
     (8, "reminder_delivery_columns", reminder_delivery),
     (9, "task_origins_and_activity", origins_and_activity),
     (10, "repeat_rules_deferrals_and_focus_days", rules_and_review),
+    (11, "sync_records", sync_records),
 ];
 
 /// Checklists, focus time and planner deferrals move from `settings` keys into per-task tables.
@@ -180,6 +181,22 @@ fn rules_and_review(db: &Connection) -> Result<()> {
         );",
     )?;
     Ok(())
+}
+
+/// What this computer knows about every synced item (see `sync.rs`): `data` holds each field with who
+/// changed it when, `local` what the item's own row said when it was last looked at.
+fn sync_records(db: &Connection) -> Result<()> {
+    Ok(db.execute_batch(
+        "CREATE TABLE sync_records (
+          kind TEXT NOT NULL,
+          id TEXT NOT NULL,
+          data TEXT NOT NULL,
+          local TEXT,
+          rev INTEGER NOT NULL,
+          PRIMARY KEY (kind, id)
+        ) WITHOUT ROWID;
+        CREATE INDEX sync_records_rev ON sync_records(rev);",
+    )?)
 }
 
 /// `QueryReturnedNoRows` as `None`.

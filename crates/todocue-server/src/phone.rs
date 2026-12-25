@@ -1,7 +1,7 @@
 //! Sends reminders on to the phone: at once, or, when the person only wants them while away, once
 //! nobody has touched the computer for a few minutes and the reminder is still waiting.
 
-use crate::{home, post};
+use crate::{home, web};
 use serde_json::{json, Value};
 use std::{
     collections::VecDeque,
@@ -94,7 +94,7 @@ impl Outbox {
     fn send(&self, push: Push) {
         let (home, last) = (self.home.clone(), self.last.clone());
         let work = move || {
-            let sent = post::json(&push.url, &push.body).and_then(|(status, text)| accepted(status, &text));
+            let sent = web::json(&push.url, &push.body).and_then(|(status, text)| accepted(status, &text));
             if let Err(error) = &sent {
                 // Never the address: whoever reads the log could write to the phone.
                 home::log(Some(&home), "warn", &format!("phone reminder failed: {error}"));

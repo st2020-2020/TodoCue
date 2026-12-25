@@ -7,7 +7,8 @@ use crate::{
     meeting::Meeting,
     notifier::{Helper, Notifier},
     phone::Outbox,
-    post,
+    sync::{Access, Syncer},
+    web,
 };
 use serde_json::{json, Value};
 use std::{
@@ -70,6 +71,7 @@ pub(crate) struct Shared {
     notifier: Arc<dyn Notifier>,
     meeting: Meeting,
     phone: Outbox,
+    sync: Arc<Syncer>,
     home: PathBuf,
 }
 
@@ -79,6 +81,8 @@ pub struct Host {
     pub token: String,
     home: Home,
     threads: Vec<JoinHandle<()>>,
+    /// Apart from the others: it may be waiting for somebody else's server.
+    syncing: Option<JoinHandle<()>>,
 }
 
 impl Host {
@@ -116,10 +120,12 @@ impl Host {
 
         let changed = Arc::new(AtomicBool::new(true));
         let streams: Arc<Mutex<Vec<SyncSender<String>>>> = Arc::default();
-        let (dirty, readers) = (changed.clone(), streams.clone());
+        let sync = Arc::new(Syncer::new(&home.0));
+        let (dirty, readers, syncer) = (changed.clone(), streams.clone(), sync.clone());
         engine.listen(Box::new(move |event| {
             if event.kind != "day.changed" && event.kind != "runtime.started" {
                 dirty.store(true, Ordering::SeqCst);
+                syncer.changed();
             }
             let mut readers = readers.lock().unwrap();
             if !readers.is_empty() {
@@ -153,15 +159,17 @@ impl Host {
             notifier: notifier.unwrap_or_else(|| Arc::new(Helper::new(&home.0))),
             meeting: Meeting::default(),
             phone,
+            sync,
             home: home.0.clone(),
         });
         shared.log("info", &format!("TodoCue runtime {VERSION} listening on {base_url} (pid {})", std::process::id()));
-        let (worker, server) = (shared.clone(), shared.clone());
+        let (worker, server, carrier) = (shared.clone(), shared.clone(), shared.clone());
+        let syncing = thread::Builder::new().name("todocue-sync".into()).spawn(move || carrier.sync.keep(&*carrier))?;
         let threads = vec![
             thread::Builder::new().name("todocue-clock".into()).spawn(move || worker.keep_time())?,
             thread::Builder::new().name("todocue-http".into()).spawn(move || http::serve(&listener, &server))?,
         ];
-        Ok(Self { shared, base_url, token, home, threads })
+        Ok(Self { shared, base_url, token, home, threads, syncing: Some(syncing) })
     }
 
     /// Answer without the network, for a caller in the same process. It must send the token too.
@@ -178,9 +186,18 @@ impl Host {
         // Closing the channels ends the event streams.
         self.shared.streams.lock().unwrap().clear();
         self.shared.wake.notify_all();
+        self.shared.sync.stop();
         // `accept` has no timeout: a last connection wakes it.
         let _ = std::net::TcpStream::connect(self.base_url.trim_start_matches("http://"));
         for thread in self.threads.drain(..) {
+            let _ = thread.join();
+        }
+        // What it was sending is sent again next time.
+        let patience = std::time::Instant::now() + Duration::from_secs(2);
+        while self.syncing.as_ref().is_some_and(|thread| !thread.is_finished()) && std::time::Instant::now() < patience {
+            thread::sleep(Duration::from_millis(20));
+        }
+        if let Some(thread) = self.syncing.take().filter(JoinHandle::is_finished) {
             let _ = thread.join();
         }
         self.home.withdraw();
@@ -206,6 +223,15 @@ fn installation(home: &Home) -> Box<dyn Fn() -> Vec<Value> + Send> {
             (true, false) => vec![row(false, "not installed; open the TodoCue app once, or run `todocue service install`")],
         }
     })
+}
+
+impl Access for Shared {
+    fn with<T>(&self, work: impl FnOnce(&Engine) -> T) -> T {
+        let mut core = self.core();
+        let result = work(&core.engine);
+        self.after(&mut core);
+        result
+    }
 }
 
 impl Shared {
@@ -265,7 +291,8 @@ impl Shared {
             Ask::Status => Ok(self.notifier.status()),
             Ask::Authorize => Ok(self.notifier.authorize()),
             Ask::OpenSettings => Ok(self.notifier.open_settings()),
-            Ask::Push(push) => post::json(&push.url, &push.body).map(|(status, text)| json!({ "status": status, "text": text })),
+            Ask::Sync(ask) => self.sync.answer(self, ask),
+            Ask::Push(push) => web::json(&push.url, &push.body).map(|(status, text)| json!({ "status": status, "text": text })),
             Ask::Copy(job) => job.run().map(|()| Value::Null).map_err(|error| error.message),
         }
     }
@@ -289,8 +316,13 @@ impl Shared {
         let mut core = self.core();
         while !self.stopping.load(Ordering::SeqCst) {
             let now = core.engine.now_ms();
-            if catch_up || core.next_tick.is_some_and(|at| at <= now) || core.scheduler.jumped(now) {
+            let late = catch_up || core.scheduler.jumped(now);
+            if late || core.next_tick.is_some_and(|at| at <= now) {
                 drop(core);
+                if late {
+                    // What was missed may have been seen on another computer.
+                    self.sync.heard();
+                }
                 let passed = self.pass(catch_up);
                 core = self.core();
                 catch_up = false;

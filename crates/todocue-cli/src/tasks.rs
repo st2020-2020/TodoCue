@@ -215,6 +215,11 @@ pub fn run(client: &Client, p: &Parsed) -> Result<Shown> {
             let text = show::review(&reply);
             Ok((reply, text))
         }
+        "sync" => {
+            let reply = if p.has("now") { client.post("/sync/run", &json!({}))? } else { client.get("/sync")? };
+            let text = show::sync(&reply);
+            Ok((reply, text))
+        }
         "context" => {
             let c = client.get("/context")?;
             let text = format!(

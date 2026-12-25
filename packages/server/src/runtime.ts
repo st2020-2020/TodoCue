@@ -19,6 +19,7 @@ import { buildApp } from "./app.js";
 import { ensureHome, loadOrCreateToken, readJsonFile, resolveHome, resolvePort, runtimePaths, writeSecretJson, type RuntimePaths } from "./config.js";
 import { createLogger, type Logger } from "./logger.js";
 import { packagedHelper } from "./bundle.js";
+import { Syncer } from "./sync/index.js";
 import { WindowsRuntimeHost } from "./windows-host.js";
 
 export interface RuntimeOptions {
@@ -150,6 +151,8 @@ async function startRuntimeOnce(opts: RuntimeOptions): Promise<RunningRuntime> {
   // Only a real runtime looks at the camera and microphone; tests and in-memory runtimes never do.
   const meeting = opts.memory ? undefined : new MeetingProbe();
   const scheduler = new Scheduler({ engine, notifier, tickMs: opts.tickMs, meeting, log: (m) => logger.info(m) });
+  const syncer = opts.memory ? undefined : new Syncer({ engine, home: paths.home, log: (m) => logger.warn(m) });
+  if (syncer) scheduler.beforeCatchUp = () => syncer.heard();
   const token = opts.memory ? newSecret() : loadOrCreateToken(paths, newSecret);
   const host = opts.host ?? "127.0.0.1";
   const port = opts.port === 0 || (opts.memory && opts.port === undefined) ? 0 : resolvePort(opts.port);
@@ -159,6 +162,7 @@ async function startRuntimeOnce(opts: RuntimeOptions): Promise<RunningRuntime> {
     engine,
     notifier,
     scheduler,
+    syncer,
     token,
     logger,
     doctorInfo: () => ({ home: paths.home, databasePath: opened.path, schemaVersion: opened.schemaVersion, baseUrl }),
@@ -200,6 +204,7 @@ async function startRuntimeOnce(opts: RuntimeOptions): Promise<RunningRuntime> {
     if (stopped) return;
     stopped = true;
     scheduler.stop();
+    await syncer?.stop();
     await app.close();
     try {
       opened.db.close();

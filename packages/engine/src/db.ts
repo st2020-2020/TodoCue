@@ -361,6 +361,24 @@ export const migrations: Migration[] = [
         );`);
     },
   },
+  {
+    version: 11,
+    name: "sync_records",
+    up(db) {
+      // What this computer knows about every synced item (see sync.ts): `data` holds each field with
+      // who changed it when, `local` what the item's own row said when it was last looked at.
+      db.exec(`
+        CREATE TABLE sync_records (
+          kind TEXT NOT NULL,
+          id TEXT NOT NULL,
+          data TEXT NOT NULL,
+          local TEXT,
+          rev INTEGER NOT NULL,
+          PRIMARY KEY (kind, id)
+        ) WITHOUT ROWID;
+        CREATE INDEX sync_records_rev ON sync_records(rev);`);
+    },
+  },
 ];
 
 export const CURRENT_SCHEMA_VERSION = migrations[migrations.length - 1]!.version;

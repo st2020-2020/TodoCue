@@ -39,6 +39,7 @@ import { registerPhone } from "./phone.js";
 import { registerPlanner } from "./planner.js";
 import { registerProtection } from "./protection.js";
 import { registerReminderPolicy } from "./reminderPolicy.js";
+import { registerSync, type Syncer } from "./sync/index.js";
 import { registerToastActions } from "./toastActions.js";
 import { registerWorkflow } from "./workflow.js";
 import type { Logger } from "./logger.js";
@@ -48,6 +49,7 @@ export interface AppOptions {
   engine: TaskEngine;
   notifier: NotificationSink;
   scheduler?: Scheduler;
+  syncer?: Syncer;
   token: string;
   logger?: Logger;
   /** Static facts for /doctor. */
@@ -228,6 +230,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   registerPlanner(app, opts);
   registerPhone(app, opts);
   registerProtection(app, opts);
+  if (opts.syncer) registerSync(app, opts.syncer);
   registerWorkflow(app, opts);
   registerInbox(app, opts);
   registerToastActions(app, opts);

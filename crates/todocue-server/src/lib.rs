@@ -7,7 +7,8 @@ mod http;
 mod meeting;
 pub mod notifier;
 mod phone;
-mod post;
+mod sync;
+mod web;
 
 pub use host::{Host, Options, Reply};
 pub use todocue_core as core;

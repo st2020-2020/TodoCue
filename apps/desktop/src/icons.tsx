@@ -39,7 +39,9 @@ export type IconName =
   | "timeline"
   | "sparkle"
   | "keyboard"
-  | "tray";
+  | "tray"
+  | "cloud"
+  | "laptop";
 const paths: Record<IconName, string> = {
   sun: "M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5",
   layers: "M12 4l8 4-8 4-8-4zM4 12l8 4 8-4M4 16l8 4 8-4",
@@ -62,6 +64,8 @@ const paths: Record<IconName, string> = {
   search: "M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14M15 15l6 6",
   clock: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M12 7v5l3 2",
   folder: "M3 6h7l2 2h9v12H3V6",
+  cloud: "M7.2 18.5a4.2 4.2 0 0 1-.6-8.36A5.7 5.7 0 0 1 17.5 9.1a4.75 4.75 0 0 1-.4 9.4z",
+  laptop: "M7 5h10a2 2 0 0 1 2 2v8.5H5V7a2 2 0 0 1 2-2ZM2.5 18.5h19",
   paperclip:
     "M9 15l7-7a2 2 0 0 1 3 3L9 21a5 5 0 0 1-7-7L14 2a4 4 0 0 1 6 6L8 20",
   repeat: "M4 8h15l-4-4m4 4-4 4M20 16H5l4 4m-4-4 4-4",

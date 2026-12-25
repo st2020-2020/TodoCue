@@ -46,6 +46,8 @@ describe("calendar region and civil dates", () => {
       "2026-12-28", "2026-12-29", "2026-12-30", "2026-12-31", "2027-01-01", "2027-01-02", "2027-01-03",
     ]);
     expect(calendarTitle("week", "2026-11-01", "en", 1, "2026-10-14")).toBe("Oct 26 – Nov 1");
+    expect(calendarTitle("week", "2026-10-14", "en", 1, "2026-10-14")).toBe("Oct 12 – 18");
+    expect(calendarTitle("week", "2026-12-25", "zh-CN", 1, "2026-10-14")).toBe("12月21日 – 27日");
     expect(calendarTitle("week", "2027-01-01", "en", 1, "2026-10-14")).toBe("Dec 28, 2026 – Jan 3, 2027");
   });
 });

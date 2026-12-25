@@ -14,6 +14,7 @@ use std::{
 };
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use todocue_core::{
+    sync::Records,
     api::{Ask, Chore, Clockwork, Info, Request, Service, Step, Then},
     db,
     engine::{CreateTask, Engine, ListQuery, UpdateTask},
@@ -409,6 +410,20 @@ fn dispatch(engine: &Engine, state: &RefCell<State>, method: &str, a: &Value) ->
         "focus.wakeAt" => json!(engine.focus().wake_at(a[0] != false)?),
         "focus.claimAlert" => json!(engine.focus().claim_alert()?),
         "focus.acknowledgeAlert" => json!(engine.focus().acknowledge_alert(text(0))?),
+        "sync.exchange" => {
+            let others: Vec<Records> = serde_json::from_value(a[1].clone())?;
+            json!(engine.sync().exchange(text(0), &others)?)
+        }
+        "sync.records" => {
+            let (records, count, rev) = engine.sync().records(a[0].as_i64().unwrap_or(0), a[1].as_str())?;
+            json!({ "records": records, "count": count, "rev": rev })
+        }
+        "sync.reset" => json!(engine.sync().reset()?),
+        "sync.content" => engine.sync().content(text(0))?.map_or(Value::Null, |data| json!({ "$blob": data })),
+        "sync.store" => {
+            let content: Vec<u8> = serde_json::from_value(a[1].clone())?;
+            json!(engine.sync().store(text(0), &content)?)
+        }
         "quiet" => {
             let quiet = engine.quiet(a[0] == true)?;
             json!({ "privacy": quiet.privacy, "busy": quiet.busy(), "quietUntil": quiet.quiet_until,
@@ -522,6 +537,7 @@ fn step_json(state: &mut State, served: &mut Served, step: Step) -> Value {
                 Ask::Authorize => ("requestAuthorization", Value::Null),
                 Ask::OpenSettings => ("openSystemSettings", Value::Null),
                 Ask::Push(push) => ("push", json!({ "url": push.url, "body": push.body })),
+                Ask::Sync(_) => ("sync", Value::Null),
                 Ask::Copy(job) => {
                     state.copies.insert(id, job);
                     ("copy", json!(id))

@@ -44,7 +44,7 @@ struct Address {
 }
 
 /// Hosts that stay on this computer or the local network, where plain http is acceptable.
-fn is_local(host: &str) -> bool {
+pub fn is_local_host(host: &str) -> bool {
     if host == "localhost" || host.ends_with(".local") {
         return true;
     }
@@ -86,7 +86,7 @@ impl Address {
             return Err(whole());
         }
         let host = name.to_ascii_lowercase();
-        if scheme == "http" && !is_local(&host) {
+        if scheme == "http" && !is_local_host(&host) {
             return Err(refuse("The address must start with https://"));
         }
         let address = Self {

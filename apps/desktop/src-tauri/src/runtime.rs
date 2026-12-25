@@ -205,6 +205,7 @@ pub fn validate_path(path: &str) -> Result<(), String> {
         "agent-review",
         "review",
         "phone",
+        "sync",
     ];
     if !allowed.contains(
         &path
@@ -429,7 +430,8 @@ impl Runtime {
                 ),
             )
             .bearer_auth(connection.token)
-            .timeout(Duration::from_secs(15));
+            // Leaving a sync or removing a computer waits for somebody else's server.
+            .timeout(Duration::from_secs(if input.path.starts_with("/sync/") { 90 } else { 15 }));
         if let Some(body) = input.body {
             request = request.json(&body);
         }

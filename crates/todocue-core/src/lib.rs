@@ -24,6 +24,7 @@ mod restore;
 mod review;
 pub mod scheduler;
 pub mod series;
+pub mod sync;
 pub mod time;
 pub mod toast;
 pub mod views;

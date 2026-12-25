@@ -18,6 +18,7 @@ import {
 import { phrases, translate } from "./i18n.js";
 import { failureOf, isNotFound } from "./errors.js";
 import { platform } from "./platform.js";
+import { motionLoad, watchMovement } from "./motionLoad.js";
 import { localInstant } from "./timeline.js";
 import { TriageDeck } from "./TriageDeck.js";
 import { AgentReview } from "./AgentReview.js";
@@ -205,6 +206,17 @@ export function Panel() {
   const reduced = useReducedMotion();
   const [revealTick, setRevealTick] = useState(0);
   useEffect(() => watchReveal(() => setRevealTick((tick) => tick + 1), onPanelRevealed), []);
+  useEffect(() => watchMovement(), [route, view, revealTick]);
+  useEffect(() => motionLoad.subscribe(() => {
+    if (motionLoad.isLite() && motionLoad.choice() === "auto") notify({ message: translate(settings.language)("motionSimplified") });
+  }), [notify, settings.language]);
+  // Someone is about to read the list: fetch what the other computers have said meanwhile.
+  const synced = useRef(0);
+  useEffect(() => {
+    if (!connection.online || Date.now() - synced.current < 15_000) return;
+    synced.current = Date.now();
+    void client.runSync().catch(() => {});
+  }, [revealTick, connection.online]);
   const headerReveal = useReveal<HTMLElement>(0, revealTick, !!reduced);
   const nextReveal = useReveal<HTMLElement>(1, revealTick, !!reduced, false);
   const listReveal = useReveal<HTMLElement>(2, revealTick, !!reduced);
@@ -349,6 +361,7 @@ export function Panel() {
     {
       route,
       navigate,
+      toggleCalendar: () => (route === "calendar" ? navigate("list") : openCalendar()),
       closeMenu: () => setMenuOpen(false),
       closeDelete,
       cancelMove: () => setPendingMove(null),
@@ -389,6 +402,15 @@ export function Panel() {
     setPeriodicSelected(previous?.periodic);
     setError(null);
     setConflict(false);
+  }
+  /** Always on today: the day looked at last time is rarely the one wanted now. */
+  function openCalendar() {
+    const today = boardRef.current?.context.today;
+    if (today) {
+      setCalendarState((current) => ({ ...current, anchor: today, selected: today }));
+      setQuickDate(today);
+    }
+    navigate("calendar");
   }
   function openTask(task: Task) {
     navigate("detail");
@@ -905,10 +927,7 @@ export function Panel() {
           online={connection.online}
           pinned={panelPinned}
           onTogglePin={() => setPanelPinned((value) => !value)}
-          onOpenCalendar={() => {
-            setQuickDate(board?.context.today);
-            navigate("calendar");
-          }}
+          onOpenCalendar={openCalendar}
           onClose={() => setMenuOpen(false)}
           onKeyCard={() => setKeyCard(true)}
           onNewTask={() => edit()}
@@ -957,8 +976,7 @@ export function Panel() {
                       new Date().toISOString().slice(0, 10)
                     }
                     onQuickDate={setQuickDate}
-                    onNotify={notify}
-                    onConflict={() => void refresh()}
+                    onMoveDay={(task, day) => postponeTo(task, { date: day })}
                     onOpen={openTask}
                     onMenu={openTaskMenu}
                     onComplete={async (task) => {
@@ -1056,6 +1074,7 @@ export function Panel() {
                       onTriageDismiss={() => finishTriage("morning", 0)}
                       todayLayout={todayLayout}
                       onTodayLayout={chooseTodayLayout}
+                      onCalendar={openCalendar}
                       onSchedule={scheduleAt}
                       onResize={(task, minutes) => run(async () => {
                         await client.updateTask(task.id, { expectedVersion: latestOf(boardRef.current, task).version, estimateMinutes: minutes });

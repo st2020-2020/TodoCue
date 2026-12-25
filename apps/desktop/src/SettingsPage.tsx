@@ -9,6 +9,7 @@ import {
   requestNotificationPermission, saveSettings, sendTestNotification, focusPanel,
   type DesktopSettings, type NotificationStatus,
 } from "./bridge.js";
+import { motionLoad, type MotionChoice } from "./motionLoad.js";
 import { NotchPreferences } from "./NotchPreferences.js";
 import { AppleSyncSettings } from "./AppleSyncSettings.js";
 import { PhoneReminders } from "./PhoneReminders.js";
@@ -23,6 +24,15 @@ import { hintClass, SettingField, SettingSelect, SettingSwitch, SettingsButton, 
 import "./settings.css";
 
 type SettingsStatus = NotificationStatus & { doctor: DoctorReport };
+function motionHint(choice: MotionChoice, language: string) {
+  const text = (zh: string, en: string) => language === "en" ? en : zh;
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return text("系统关闭了动画效果，这里跟随系统。", "Animation is turned off in the system settings, and TodoCue follows.");
+  if (choice === "full") return text("一直用完整动画。", "Always the full animations.");
+  if (choice === "lite") return text("只保留简短的淡入淡出，最省电脑。", "Short fades only. Easiest on the computer.");
+  return motionLoad.isLite()
+    ? text("这台电脑最近掉帧，已换成简化动画，两周后再试一次。", "This computer dropped frames, so animations are simplified. TodoCue tries again in two weeks.")
+    : text("流畅时用完整动画，掉帧时自动简化。", "Full animations, simplified when the computer cannot keep up.");
+}
 interface FailedReminder { reminder: Reminder; title: string | null }
 
 export function SettingsPage({ settings, setSettings, online, onError, onReconnect, onTool }: {
@@ -38,6 +48,7 @@ export function SettingsPage({ settings, setSettings, online, onError, onReconne
   const en = language === "en";
   const text = (zh: string, english: string) => en ? english : zh;
   const [tab, setTab] = useState("general");
+  const [motion, setMotion] = useState(motionLoad.choice);
   const contentRef = useRef<HTMLDivElement>(null);
   type Binding = "shortcut" | "captureShortcut" | "selectionShortcut";
   const [recording, setRecording] = useState<Binding | null>(null);
@@ -200,6 +211,11 @@ export function SettingsPage({ settings, setSettings, online, onError, onReconne
               {platform === "windows" && <SettingField label={text("工具箱快捷键", "Toolbox shortcut")} hint={text("仅面板打开时生效。", "Active only while the panel is open.")}>
                 {id => <SettingSelect id={id} value={settings.commandKey} disabled={saving} options={["k", "j", "l"].map(value => ({ value, label: `Ctrl+${value.toUpperCase()}` }))} onChange={value => void persist({ commandKey: value as DesktopSettings["commandKey"] })} />}
               </SettingField>}
+              <SettingField label={text("动画", "Animation")} hint={motionHint(motion, language)}>
+                {id => <SettingSelect id={id} value={motion} options={[
+                  { value: "auto", label: text("自动", "Automatic") }, { value: "full", label: text("完整", "Full") }, { value: "lite", label: text("简化", "Simplified") },
+                ]} onChange={value => { motionLoad.choose(value as MotionChoice); setMotion(value as MotionChoice); }} />}
+              </SettingField>
               <SettingSwitch label={text("登录时启动", "Open at login")} hint={native ? text("登录电脑后，TodoCue 自动就位。", "Ready when you sign in to your computer.") : text("在桌面 App 中设置。", "Available in the desktop app.")} checked={settings.autostart} disabled={!native || saving} onChange={autostart => void persist({ autostart })} />
               <SettingSwitch label={text("离开电脑也算休息", "Time away counts as a break")} hint={native ? text("离开电脑 5 分钟以上，“从上次完成算起”的提醒会当作你已经起身，并重新计时。只读取多久没碰键盘鼠标，不读内容。", "Five minutes or more away from the computer counts as having stood up for “from your last break” reminders, and the timer restarts. Only the time since the last input is read, never what you type.") : text("在桌面 App 中设置。", "Available in the desktop app.")} checked={settings.awayCountsAsBreak} disabled={!native || saving} onChange={awayCountsAsBreak => void persist({ awayCountsAsBreak })} />
             </fieldset>
@@ -258,6 +274,7 @@ export function SettingsPage({ settings, setSettings, online, onError, onReconne
               </div>}
             </SettingField>
             <div className="settings-links tw:mt-6">
+              {pageLink("sync", text("多台电脑同步", "Sync computers"), text("经你自己的网盘，内容先加密", "Through your own cloud drive, encrypted"))}
               {pageLink("protection", text("回收站与备份", "Trash & backups"), text("找回删掉的任务，恢复到某一天", "Bring back deleted tasks or an earlier day"))}
               {pageLink("outlook", text("Outlook 日历", "Outlook calendar"), text("导入或导出 .ics 文件", "Import or export .ics files"))}
               {platform === "windows" && pageLink("updates", text("版本更新", "Updates"), `TodoCue ${doctor?.runtimeVersion ?? ""}`)}

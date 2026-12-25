@@ -89,6 +89,24 @@ fn span(minutes: &Value) -> String {
         minutes => format!("{} 小时 {} 分", minutes / 60, minutes % 60),
     }
 }
+pub fn sync(s: &Value) -> String {
+    let Some(kind) = s["kind"].as_str() else {
+        return "没有开启。在桌面应用的「设置 › 数据 › 多台电脑同步」里打开。".into();
+    };
+    let user = s["user"].as_str().map(|user| format!("  {user}")).unwrap_or_default();
+    let mut out = vec![format!("{kind}  {}{user}", text(&s["place"])), format!("上次同步  {}", s["lastAt"].as_str().unwrap_or("还没有"))];
+    if s["error"].is_object() {
+        out.push(format!("没有成功  {}: {}", text(&s["error"]["code"]), text(&s["error"]["detail"])));
+    }
+    if s["waitingFiles"] != 0 {
+        out.push(format!("附件在路上  {}", s["waitingFiles"]));
+    }
+    out.extend(lines(&s["devices"], |d| {
+        let note = if d["self"] == true { "这台电脑".into() } else { format!("有改动 {}", text(&d["at"])) };
+        format!("  {}  {note}", text(&d["name"]))
+    }));
+    out.join("\n")
+}
 pub fn review(r: &Value) -> String {
     let before = &r["previous"];
     let mut out = vec![

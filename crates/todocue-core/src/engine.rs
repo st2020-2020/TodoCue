@@ -781,7 +781,7 @@ impl Engine {
             Ok(task)
         })
     }
-    fn series_related(task: &Task) -> Related {
+    pub(crate) fn series_related(task: &Task) -> Related {
         task.series_id.as_deref().and_then(|series| related(&[("seriesId", series)]))
     }
     pub fn list_trash(&self) -> Result<Vec<Value>> {
@@ -817,10 +817,17 @@ impl Engine {
     pub fn purge_task(&self, id: &str, expected: i64) -> Result<()> {
         self.tx(|| {
             self.trashed(id, expected)?;
-            self.empty_trash_of(id)?;
-            self.queue("task.deleted", Some(id), None);
+            self.purge_deleted(id)?;
+            // Other computers must not take the missing row for one that a restored backup did not have.
+            self.run("UPDATE sync_records SET local = '!' WHERE kind = 'task' AND id = ?", [id])?;
             Ok(())
         })
+    }
+    /// Whatever version it has.
+    pub(crate) fn purge_deleted(&self, id: &str) -> Result<()> {
+        self.empty_trash_of(id)?;
+        self.queue("task.deleted", Some(id), None);
+        Ok(())
     }
     pub fn restore_task(&self, id: &str, expected: i64) -> Result<Task> {
         self.tx(|| {

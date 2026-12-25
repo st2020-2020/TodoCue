@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type PointerEvent } from "react";
 import type { Board } from "@todocue/client";
 import type { ListView, MoveTaskInput, Task } from "@todocue/shared";
+import { isMotionReduced } from "./useReducedMotion.js";
 export interface TaskGroup {
   key: string;
   label: string;
@@ -191,7 +192,7 @@ export function useTaskDrag({
       // The card glides onto its slot while the write is in flight, as DragSettle does.
       const landing = new Promise<void>((resolve) => {
         const slot = document.querySelector<HTMLElement>(`.drag-placeholder[data-task-id="${CSS.escape(task.id)}"]`);
-        if (!slot || matchMedia("(prefers-reduced-motion: reduce)").matches) return resolve();
+        if (!slot || isMotionReduced()) return resolve();
         const rect = slot.getBoundingClientRect();
         projection = { ...projection, landing: { x: rect.left, y: rect.top } };
         setDrag(projection);

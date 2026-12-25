@@ -201,7 +201,29 @@ jobs:
         id: rust-check
       - name: Native runtime, command line and MCP against the TypeScript suites
         run: npm run test:rust
+      # Optional: without a certificate the installers stay unsigned, as before (docs/github-release.md).
+      - name: Prepare the signing certificate
+        env:
+          CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          COMMAND: ${{ secrets.WINDOWS_SIGN_COMMAND }}
+        shell: pwsh
+        run: |
+          if ($env:CERTIFICATE) {
+            $file = Join-Path $env:RUNNER_TEMP 'todocue-signing.pfx'
+            [IO.File]::WriteAllBytes($file, [Convert]::FromBase64String($env:CERTIFICATE))
+            "TODOCUE_SIGN_PFX=$file" >> $env:GITHUB_ENV
+          } elseif ($env:COMMAND) {
+            "TODOCUE_SIGN_COMMAND=$env:COMMAND" >> $env:GITHUB_ENV
+          } else {
+            Write-Output '::notice::No Windows signing certificate; the installers will not be signed'
+          }
       - run: npm run windows:build -- --release
+        env:
+          TODOCUE_SIGN_PFX_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+      - name: Remove the signing certificate
+        if: always()
+        shell: pwsh
+        run: Remove-Item (Join-Path $env:RUNNER_TEMP 'todocue-signing.pfx') -Force -ErrorAction SilentlyContinue
       - run: node scripts/smoke-windows-install.mjs
         env:
           TODOCUE_INSTALL_SMOKE_REPORT: ${{ runner.temp }}/todocue-install-smoke.json

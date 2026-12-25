@@ -99,7 +99,10 @@ helper's exact JSON contract, and Swift decoding tests are written against these
   completing/cancelling/skipping invalidates a pending reminder; undoing completion never re-fires a past one.
 - **Concurrency**: mutating calls take `expectedVersion` → `VERSION_CONFLICT`; writes may carry
   `Idempotency-Key` (stored 24h; same key + different body → `IDEMPOTENCY_MISMATCH`).
-- **Phone reminders** (`phone.ts` / `phone.rs`) are the only thing that sends task text off the computer: off by default, and the push
+- **Syncing** (`docs/design/sync.md`; `sync.ts` / `sync.rs`, carried by `packages/server/src/sync` / `todocue-server/src/sync`) compares rows with
+  `sync_records` and writes merged records back through the engine's own methods. New per-task data must be added to `project` and the
+  write-back in both, or it does not sync. Series instances have derived ids (`occurrenceTaskId`). Only ciphertext leaves the computer.
+- **Phone reminders** (`phone.ts` / `phone.rs`) are the only thing that sends readable task text off the computer: off by default, and the push
   address never leaves `phone.json` whole (not in logs, exports, backups or responses).
 - **Security posture**: listen on 127.0.0.1 only; `~/.todocue` is 0700, `token`/`connection.json` 0600.
 - Schema changes are append-only migrations in `db.ts`; the existing `migrations` array is history, not

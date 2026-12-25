@@ -51,6 +51,7 @@ Honor a user-selected `--home <directory>` or `TODOCUE_HOME` consistently. A dif
 | Stop future occurrences | `series stop SERIES_ID --expect VERSION` | `series`, `cancelledTaskIds` |
 | Inspect notification state | `reminders --task TASK_ID` | `reminders` |
 | How the week went | `review`, or `review --date YYYY-MM-DD` for another week | `days`, `completed`, `focusMinutes`, `previous`, `projects`, `done`, `deferred` |
+| Whether the user's computers agree | `sync`, or `sync --now` to sync first | `kind` (null: off), `lastAt`, `error`, `devices` |
 
 A task with `deferrals` has been put off that many times. When it reaches three, suggest splitting it, giving it a time or dropping it rather than moving it once more.
 
@@ -92,6 +93,8 @@ Success is JSON on stdout. Business errors are JSON on stderr with a nonzero exi
 - `UNAVAILABLE`: diagnose the runtime as above. Repeated failure or an unresolved write outcome should be reported, not retried indefinitely.
 
 Report the actual returned task, including the relevant local date/time and ID. A saved reminder is not proof that a system notification was delivered. Inspect `doctor` and `reminders`; `submitted` only means submitted to the notification system. On Windows follow [notification diagnostics](references/windows.md#notifications). On macOS a `denied` decision requires enabling TodoCueNotifier in System Settings › Notifications (`todocue doctor --open-notification-settings`) rather than repeating the request.
+
+Tasks may also change on the user's other computers when syncing is on, so a version can be newer than the one just read; read it again and retry as above. Turning syncing on or off is up to the user, in the desktop app under Settings › Data. Never ask for, type or store the sync passphrase or a WebDAV password.
 
 ## Periodic reminders
 

@@ -170,14 +170,43 @@ body[data-platform="windows"][data-surface="panel"] {
   & .calendar-nav .month-label { font-family: var(--win-font); font-size: 14px; font-weight: 600; }
   & .month-days button { font-family: var(--win-font); font-size: 13px; }
   & .month-days button:not(.selected):hover > span { background: var(--f-fill); }
-  & .month-days button.is-today:not(.selected) > span { color: var(--f-1); font-weight: 700; }
+  & .month-days button.is-today:not(.selected) .calendar-date > span { color: var(--f-main); font-weight: 700; }
+  & .month-days .is-past:not(.selected):not(.has-overdue) .calendar-date > span { color: var(--f-3); }
+  & .calendar-grid .month-days button { position: relative; gap: 3px; border-radius: 14px; }
+  & .calendar-grid .month-days button > .calendar-date { width: 26px; height: 26px; }
+  /* A holiday or a make-up workday, in the corner of the date. */
+  & .day-kind { position: absolute; top: 1px; left: calc(50% + 9px); font-size: 11px; line-height: 12px; font-style: normal; font-weight: 600; color: var(--f-ok); }
+  & .day-kind.is-work { color: var(--f-3); }
+  /* One line under the date, as long as the day is full. */
+  & .day-load { display: flex; justify-content: center; gap: 3px; height: 4px; }
+  & .day-load i { flex: none; width: 5px; height: 4px; border-radius: 2px; background: var(--f-main); opacity: 0.85; transition: width 0.24s cubic-bezier(0.2, 0.8, 0.2, 1); }
+  & .day-load i[data-fill="2"] { width: 10px; }
+  & .day-load i[data-fill="3"] { width: 15px; }
+  & .day-load i[data-fill="4"] { width: 20px; }
+  & .day-load i[data-fill="5"] { width: 26px; opacity: 1; }
+  & .day-load i.is-due { width: 4px; background: var(--f-red); }
+  & .day-load i.is-done { width: 4px; background: var(--f-3); opacity: 0.5; }
+  & .other-month .day-load, & .other-month .day-kind { opacity: 0.45; }
+  /* Carrying a task: days that have passed step back, the one under it steps forward. */
+  & .is-carrying .month-days button { transition: opacity 0.16s, background-color 0.12s; }
+  & .is-carrying .month-days .is-past { opacity: 0.35; }
+  & .is-carrying .calendar-nav [data-turn] { background: var(--f-fill); color: var(--f-1); }
+  & .day-drag { padding: 9px 16px; border-radius: 16px; background: var(--f-raised); color: var(--f-1); box-shadow: var(--f-pop); }
+  & .day-drag span { font-size: 14px; }
+  & .day-drag b { font-size: 12px; color: var(--f-3); opacity: 1; }
+  & .day-drag b.is-ready { color: var(--f-main); font-weight: 600; }
+  & .day-agenda .ghost-row { display: flex; align-items: center; gap: var(--gap); min-height: 40px; margin: 0; padding: 0 var(--pad); font-size: 14px; color: var(--f-3); }
+  & .day-agenda .ghost-row > svg { flex: none; width: var(--mark); }
+  & .day-agenda .ghost-row > span { margin-left: auto; font-size: 12px; }
+  & .day-task { cursor: grab; transition: opacity 0.14s; }
+  & .day-task.is-carried { opacity: 0.35; }
   & .month-days .has-overdue .calendar-date > span { color: var(--f-red); font-weight: 600; }
   & .month-days button.selected > .calendar-date { color: var(--f-on); background: transparent; }
   & .month-days .has-overdue.selected .calendar-date > span { color: var(--f-on); }
   & .calendar-selection, & .date-picker .month-days button.selected > span { background: var(--f-main); color: var(--f-on); }
   & .calendar-today-dot, & .day-dots i { background: var(--f-3); }
   & .day-dots i.deadline { background: var(--f-red); }
-  & .day-agenda.drop-target, & .month-days button.drop-target { background: var(--f-fill); outline-color: var(--f-1); }
+  & .day-agenda.drop-target, & .month-days button.drop-target { background: color-mix(in srgb, var(--f-main) 16%, transparent); outline: 1.5px solid var(--f-main); outline-offset: -1.5px; }
   & .calendar-agenda, & .completed-list { padding: 0 var(--page) 14px; border: 0; scrollbar-width: none; }
   & .day-agenda, & .completed-list section { margin: 0 0 8px; padding: 10px 0 4px; }
   & .day-agenda .task-row, & .completed-list .task-row { margin: 0; border-radius: 0; background: none; box-shadow: none; }

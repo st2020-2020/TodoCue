@@ -36,7 +36,7 @@ import {
 import { AttachmentStore } from "./attachments.js";
 import { PeriodicStore } from "./periodic.js";
 import { statementCache, type SqliteDatabase, type SqliteStatement } from "./db.js";
-import { newReminderId, newSeriesId, newTaskId } from "./ids.js";
+import { newReminderId, newSeriesId, newTaskId, occurrenceTaskId } from "./ids.js";
 import { installPlannerDeferrals } from "./planner.js";
 import {
   reminderFromRow,
@@ -203,7 +203,8 @@ export class TaskEngine {
     if (this.txDepth === 0) this.flushEvents();
   }
 
-  private queueEvent(e: PendingEvent): void {
+  /** Sent with the transaction it is queued in. */
+  queueEvent(e: PendingEvent): void {
     this.pendingEvents.push(e);
   }
 
@@ -356,7 +357,7 @@ export class TaskEngine {
     return { task, series, reminder: reminderRow ? reminderFromRow(reminderRow) : null };
   }
 
-  private insertTask(task: Task): void {
+  insertTask(task: Task): void {
     const r = taskToRow(task);
     this.statement(
         `INSERT INTO tasks (id, title, notes, project, priority, estimate_minutes, scheduled_date, scheduled_at,
@@ -367,7 +368,7 @@ export class TaskEngine {
       .run(r);
   }
 
-  private writeTask(task: Task): void {
+  writeTask(task: Task): void {
     const r = taskToRow(task);
     this.statement(
         `UPDATE tasks SET title=@title, notes=@notes, project=@project, priority=@priority, estimate_minutes=@estimate_minutes,
@@ -627,9 +628,16 @@ export class TaskEngine {
   purgeTask(id: string, expectedVersion: number): void {
     this.tx(() => {
       this.trashedTask(id, expectedVersion);
-      this.removeFromTrash(id);
-      this.queueEvent({ type: "task.deleted", id });
+      this.purgeDeleted(id);
+      // Other computers must not take the missing row for one that a restored backup did not have.
+      this.statement("UPDATE sync_records SET local = '!' WHERE kind = 'task' AND id = ?").run(id);
     });
+  }
+
+  /** Whatever version it has. */
+  purgeDeleted(id: string): void {
+    this.removeFromTrash(id);
+    this.queueEvent({ type: "task.deleted", id });
   }
 
   restoreTask(id: string, expectedVersion: number): Task {
@@ -1130,7 +1138,7 @@ export class TaskEngine {
     return rows.map(this.hydrateTask);
   }
 
-  private writeSeries(s: Series, insert: boolean): void {
+  writeSeries(s: Series, insert: boolean): void {
     const r = seriesToRow(s);
     if (insert) {
       this.statement(
@@ -1247,15 +1255,17 @@ export class TaskEngine {
     }
     const created: Task[] = [];
     const exists = this.statement("SELECT 1 FROM tasks WHERE series_id = ? AND occurrence_date = ?");
+    const trashed = this.statement("SELECT 1 FROM trash_tasks WHERE id = ?");
     for (const d of days) {
-      if (exists.get(series.id, d)) continue;
+      // A deleted instance waits in the Trash under the id its replacement would get.
+      if (exists.get(series.id, d) || trashed.get(occurrenceTaskId(series.id, d))) continue;
       const scheduledAt = series.scheduledTime ? localDateTimeToUtc(d, series.scheduledTime, series.timezone) : null;
       let reminderAt = series.reminderTime ? localDateTimeToUtc(d, series.reminderTime, series.timezone) : null;
       // Do not create reminders that are already in the past at generation time.
       if (reminderAt && reminderAt <= nowIso) reminderAt = null;
       const task: Task = {
         attachments: [],
-        id: newTaskId(),
+        id: occurrenceTaskId(series.id, d),
         title: series.title,
         notes: series.notes,
         project: series.project,
@@ -1303,7 +1313,7 @@ export class TaskEngine {
   }
 
   /** Make the reminders table agree with task.reminderAt / task.status. */
-  private syncReminder(task: Task): void {
+  syncReminder(task: Task): void {
     const pending = this.pendingReminderFor(task.id);
     if (task.status !== "todo" || !task.reminderAt) {
       if (pending) this.cancelPendingReminders(task.id);

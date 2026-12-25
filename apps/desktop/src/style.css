@@ -1767,6 +1767,15 @@ body[data-surface="notch"] {
   flex-wrap: nowrap;
   overflow: hidden;
 }
+/* A task on its way to another day (calendarDrag.tsx moves it). */
+.day-drag {
+  position: fixed; left: 0; top: 0; z-index: 60; display: grid; gap: 1px; width: max-content; max-width: 220px;
+  padding: 8px 14px; border-radius: var(--r-md); pointer-events: none; will-change: transform;
+  background: var(--graphite); color: #fff; box-shadow: 0 8px 24px #0000003d;
+}
+.day-drag span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-sm); font-weight: 600; }
+.day-drag b { font-size: var(--fs-xs); font-weight: 500; opacity: 0.7; }
+.day-drag b.is-ready { opacity: 1; }
 body[data-dragging="true"] {
   cursor: grabbing;
   user-select: none;
@@ -2501,6 +2510,9 @@ body[data-dragging="true"] {
   .icon, .brand .is-pinned svg { transition-duration: 0.12s; }
   *, *::before, *::after { transition-duration: 0.12s !important; }
 }
+/* The same for a computer that cannot keep up (motionLoad.ts). */
+[data-motion="lite"] :is(.notch-quick-field:focus-within .orange-disc, .pill:hover .orange-disc, .pill:active, .icon-button:active, .drag-card) { transform: none; }
+[data-motion="lite"] *, [data-motion="lite"] *::before, [data-motion="lite"] *::after { animation: none !important; transition-duration: 0.12s !important; scroll-behavior: auto !important; }
 @media (prefers-reduced-transparency: reduce) {
   .frost { --frost: #eef0f2; }
   @media (prefers-color-scheme: dark) {

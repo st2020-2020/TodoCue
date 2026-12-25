@@ -19,7 +19,8 @@ export function windowsInstallerPlan(version, arch, args = []) {
   ];
 }
 
-function windowsConfig(mode) {
+/** With a certificate the bundler signs the app, the programs beside it, the uninstaller and the installer. */
+function windowsConfig(mode, signed) {
   return {
     bundle: {
       active: true,
@@ -28,6 +29,7 @@ function windowsConfig(mode) {
       externalBin: ["target/staged/binaries/todocue-cli", "target/staged/binaries/todocue-runtime", "target/staged/binaries/TodoCueNotifier"],
       windows: {
         allowDowngrades: false,
+        ...signed ? { signCommand: { cmd: process.execPath, args: [path.join(import.meta.dirname, "windows-signing.mjs"), "%1"] } } : {},
         webviewInstallMode: { type: mode },
         nsis: { installMode: "currentUser", installerHooks: "windows-hooks.nsh", languages: ["English", "SimpChinese"] },
       },
@@ -35,14 +37,14 @@ function windowsConfig(mode) {
   };
 }
 
-export async function buildWindowsInstallers({ root, target, npm, plan, run = runWindowsBundler }) {
+export async function buildWindowsInstallers({ root, target, npm, plan, signed = false, run = runWindowsBundler }) {
   const directory = path.join(root, "apps/desktop/src-tauri/target");
   const output = path.join(directory, target, "release/bundle/nsis");
   const releaseOut = path.join(root, "apps/desktop/build");
   const staged = fs.mkdtempSync(path.join(directory, "installers-"));
   try {
     for (const [index, { mode, name }] of plan.entries()) {
-      fs.writeFileSync(path.join(directory, "windows-config.json"), JSON.stringify(windowsConfig(mode), null, 2));
+      fs.writeFileSync(path.join(directory, "windows-config.json"), JSON.stringify(windowsConfig(mode, signed), null, 2));
       fs.rmSync(output, { recursive: true, force: true });
       await run(process.execPath, [npm, "run", "tauri", "--workspace", "@todocue/desktop", "--", index === 0 ? "build" : "bundle",
         "--target", target, "--config", "src-tauri/target/windows-config.json"], { cwd: root });

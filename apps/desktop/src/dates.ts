@@ -26,15 +26,23 @@ export function calendarTitle(span: "month" | "week", anchor: string, language: 
   const days = calendarDays("week", anchor, firstDay);
   const year = days.every(day => day.slice(0, 4) === today.slice(0, 4)) ? undefined : "numeric";
   const formatter = new Intl.DateTimeFormat(language, { year, month: "short", day: "numeric", timeZone: "UTC" });
-  return `${formatter.format(date(days[0]!))} – ${formatter.format(date(days[6]!))}`;
+  // "12月21日 – 27日", "Dec 21 – 27": naming the same month twice does not fit beside the arrows.
+  const last = !year && days[0]!.slice(0, 7) === days[6]!.slice(0, 7)
+    ? `${Number(days[6]!.slice(-2))}${language === "en" ? "" : "日"}` : formatter.format(date(days[6]!));
+  return `${formatter.format(date(days[0]!))} – ${last}`;
+}
+/** Making a formatter costs far more than using one, and a calendar page asks for hundreds of days. */
+const dayFormats = new Map<string, Intl.DateTimeFormat>();
+function dayFormat(timezone: string): Intl.DateTimeFormat {
+  let format = dayFormats.get(timezone);
+  if (!format) {
+    format = new Intl.DateTimeFormat("en-CA", { timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit" });
+    dayFormats.set(timezone, format);
+  }
+  return format;
 }
 export function dateOf(instant: string, timezone: string): string {
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone: timezone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).formatToParts(new Date(instant));
+  const parts = dayFormat(timezone).formatToParts(new Date(instant));
   const value = (type: string) =>
     parts.find((part) => part.type === type)?.value;
   return `${value("year")}-${value("month")}-${value("day")}`;
@@ -47,12 +55,29 @@ export function planDate(task: Task): string | null {
     (task.dueAt ? dateOf(task.dueAt, task.timezone) : null)
   );
 }
-export function calendarBucket(tasks: Task[], day: string) {
-  const planned = tasks.filter(task => task.status === "todo" && planDate(task) === day);
-  const history = tasks.filter(task => task.status !== "todo" && planDate(task) === day);
-  const deadlines = tasks.filter(task => task.status === "todo" && planDate(task) !== day &&
-    (task.dueDate ?? (task.dueAt ? dateOf(task.dueAt, task.timezone) : null)) === day);
-  return { planned, history, deadlines };
+export interface DayTasks { planned: Task[]; history: Task[]; deadlines: Task[] }
+/** What each day holds, worked out once for the whole page; order is kept. */
+export function calendarIndex(tasks: Task[]): Map<string, DayTasks> {
+  const days = new Map<string, DayTasks>();
+  const at = (day: string) => {
+    let found = days.get(day);
+    if (!found) days.set(day, found = { planned: [], history: [], deadlines: [] });
+    return found;
+  };
+  for (const task of tasks) {
+    const plan = planDate(task);
+    if (plan) at(plan)[task.status === "todo" ? "planned" : "history"].push(task);
+    const due = task.status === "todo" ? task.dueDate ?? (task.dueAt ? dateOf(task.dueAt, task.timezone) : null) : null;
+    if (due && due !== plan) at(due).deadlines.push(task);
+  }
+  return days;
+}
+export function calendarBucket(tasks: Task[], day: string): DayTasks {
+  return calendarIndex(tasks).get(day) ?? { planned: [], history: [], deadlines: [] };
+}
+/** How full a day looks on the month grid, 0 to 5: five open tasks and fifty are both "full". */
+export function dayFill(open: number): number {
+  return Math.min(5, open);
 }
 export function shiftDate(date: string, days: number): string {
   const value = new Date(`${date}T12:00:00Z`);

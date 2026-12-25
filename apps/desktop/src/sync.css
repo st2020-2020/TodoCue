@@ -1,0 +1,59 @@
+/* Syncing with other computers (Sync.tsx). Windows' tokens, with the shared ones to fall back on. */
+.sync { --ink: var(--f-1, var(--text)); --soft: var(--f-3, var(--muted)); --go: var(--f-main, var(--orange)); --card: var(--f-glass, var(--frost)); --fill: var(--f-fill, #8080801f);
+  display: grid; gap: 10px; padding: 0 var(--page, 4px) 18px; color: var(--ink); line-height: 1.5; }
+.sync h2 { margin: 6px 0 2px; font-size: var(--fs-xl); font-weight: 600; line-height: 26px; }
+.sync p, .sync small { margin: 0; font-size: 13px; color: var(--soft); }
+.sync small.is-wrong { color: var(--f-red, #d64b43); }
+.sync button { min-height: 34px; padding: 0 14px; border: 0; border-radius: 17px; background: var(--fill); color: var(--ink); font-size: 14px; }
+.sync button:hover:enabled { background: var(--f-fill-2, #80808033); }
+.sync button:disabled { opacity: 0.5; }
+.sync .sync-main { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 38px; border-radius: 19px; background: var(--go); color: var(--f-on, #fff); font-weight: 600; }
+.sync .sync-main:hover:enabled { background: var(--f-main-2, var(--go)); }
+.sync .icon-button { min-height: 28px; width: 28px; padding: 0; display: grid; place-items: center; background: none; color: var(--soft); }
+.sync-hero, .sync-card { border-radius: 20px; background: var(--card); box-shadow: inset 0 0 0 1px var(--f-edge, transparent), var(--f-shade, 0 0 transparent); }
+.sync-hero { display: grid; justify-items: center; padding: 18px 20px 20px; text-align: center; }
+.sync-hero .sync-main { margin-top: 14px; padding: 0 20px; }
+.sync-card { padding: 12px 14px; }
+
+.sync-route { width: 176px; height: 81px; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.sync-laptop { stroke: var(--ink); }
+.sync-cloud { stroke: var(--go); fill: color-mix(in srgb, var(--go) 14%, transparent); transition: stroke 0.3s, fill 0.3s; }
+.sync-line { stroke: var(--soft); stroke-dasharray: 2 5; opacity: 0.7; }
+.sync-hero.is-well .sync-line { stroke: var(--f-ok, var(--go)); stroke-dasharray: none; opacity: 1; }
+.sync-hero.is-well .sync-cloud { stroke: var(--f-ok, var(--go)); fill: color-mix(in srgb, var(--f-ok, var(--go)) 14%, transparent); }
+.is-failed .sync-cloud { stroke: var(--f-red, #d64b43); fill: color-mix(in srgb, var(--f-red, #d64b43) 12%, transparent); }
+.sync-dot { fill: var(--go); opacity: 0; offset-path: path("M34 50C38 32 52 24 72 22L128 22C148 24 162 32 166 50"); }
+.is-working .sync-dot { animation: sync-carry 1.5s cubic-bezier(0.45, 0, 0.55, 1) infinite alternate; }
+@keyframes sync-carry { 0% { offset-distance: 0%; opacity: 0; } 12%, 88% { opacity: 1; } 100% { offset-distance: 100%; opacity: 0; } }
+
+.sync-form { display: grid; gap: 10px; }
+.sync-kinds { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.sync .sync-kinds button { display: grid; justify-items: start; align-content: start; gap: 2px; padding: 12px 14px; border-radius: 18px; text-align: left; background: var(--card); box-shadow: inset 0 0 0 1px var(--f-edge, transparent); }
+.sync .sync-kinds button[aria-checked="true"] { box-shadow: inset 0 0 0 2px var(--go); }
+.sync-kinds svg { margin-bottom: 4px; color: var(--soft); }
+.sync-kinds [aria-checked="true"] svg { color: var(--go); }
+.sync b { font-size: 14px; font-weight: 600; }
+.sync-kinds small { font-size: 12px; line-height: 17px; }
+.sync-field { display: grid; gap: 4px; }
+.sync-field + .sync-field { margin-top: 12px; }
+.sync-field > span { font-size: 13px; font-weight: 600; }
+.sync-field > div { display: flex; gap: 6px; }
+.sync-field input { flex: 1; min-width: 0; width: 100%; height: 36px; padding: 0 12px; border: 0; border-radius: 12px; background: var(--fill); color: var(--ink); font-size: 14px; }
+.sync-field input:focus-visible { outline: 2px solid var(--go); outline-offset: -1px; }
+.sync-field > div > button { flex: none; }
+.sync .sync-found { flex-wrap: wrap; }
+.sync .sync-found button { min-height: 28px; padding: 0 12px; font-size: 13px; }
+.sync .sync-found button[aria-pressed="true"] { color: var(--go); font-weight: 600; }
+
+.sync-card ul { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.sync-card li, .sync-place { display: flex; align-items: center; gap: 12px; min-height: 44px; }
+.sync-card li > svg, .sync-place > svg { flex: none; width: 22px; color: var(--soft); }
+.sync-card li > span, .sync-place > span { flex: 1; min-width: 0; display: grid; }
+.sync-card b, .sync-card small { overflow: hidden; text-overflow: ellipsis; overflow-wrap: anywhere; }
+.sync .sync-quiet { width: 100%; margin-top: 8px; }
+.sync-ask { margin-top: 8px; padding: 12px; border-radius: 14px; background: var(--fill); }
+.sync-ask div { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; }
+.sync .sync-ask button { background: var(--f-raised, var(--frost)); }
+.sync .sync-ask .is-serious { background: var(--f-red, #d64b43); color: #fff; font-weight: 600; }
+.sync .sync-message { padding: 10px 14px; border-radius: 14px; background: var(--f-red-soft, #d64b4326); color: var(--f-red, #d64b43); }
+.sync .sync-note { padding: 0 14px; font-size: 12px; line-height: 18px; }

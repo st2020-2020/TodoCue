@@ -18,6 +18,7 @@ use crate::{
     policy::{Changes, Hours, Policy},
     protection::{CopyJob, Protection, Restore},
     series::CreateSeries,
+    sync,
     time::{iso, Clock, DAY_MS, HOUR_MS, MINUTE_MS},
     VERSION,
 };
@@ -88,6 +89,8 @@ pub enum Ask {
     Copy(CopyJob),
     /// Send it; answer `{ status, text }`, or `Err` when nobody answered.
     Push(Push),
+    /// Answer with the state of syncing, or `Err` with why not, as JSON (see `not_synced`).
+    Sync(sync::Ask),
 }
 pub type Answer = std::result::Result<Value, String>;
 
@@ -108,6 +111,7 @@ enum Next {
     Opened,
     Tested,
     Pushed,
+    Synced,
     Workflow { task: String, wait: String },
     Backup(CopyJob),
     Restore(Restore),
@@ -615,6 +619,12 @@ impl Service {
                 Ok(Outcome::Ask(Ask::Push(push), Next::Pushed))
             }
 
+            ("GET", ["sync"]) => Ok(Outcome::Ask(Ask::Sync(sync::Ask::Show), Next::Synced)),
+            ("POST", ["sync", "connect"]) => Ok(Outcome::Ask(Ask::Sync(sync::Ask::connect(body)?), Next::Synced)),
+            ("POST", ["sync", "run"]) => Ok(Outcome::Ask(Ask::Sync(sync::Ask::Run), Next::Synced)),
+            ("POST", ["sync", "disconnect"]) => Ok(Outcome::Ask(Ask::Sync(sync::Ask::Disconnect), Next::Synced)),
+            ("DELETE", ["sync", "devices", id]) => Ok(Outcome::Ask(Ask::Sync(sync::Ask::Remove(id.to_string())), Next::Synced)),
+
             ("GET", ["protection"]) => ok(self.protection.status(engine)?),
             ("POST", ["trash", id, "restore"]) => task(engine.restore_task(id, versioned_confirm(body, false)?)),
             ("DELETE", ["trash", id]) => {
@@ -695,6 +705,7 @@ impl Service {
                 sent.map_err(|message| Error::new(Code::Unavailable, message))?;
                 ok(self.phone(&Phone::load(&Self::home(engine)?)))
             }
+            Next::Synced => ok(answer.map_err(|text| not_synced(&text))?),
             Next::Workflow { task, wait } => {
                 engine.workflow().settle(&task, &wait, answer.is_ok())?;
                 ok(json!({ "triggered": true, "status": if answer.is_ok() { "submitted" } else { "failed" } }))
@@ -1061,6 +1072,21 @@ impl Service {
                 "lastError": health["lastError"], "lastTickAt": clockwork.last_tick.map(iso) },
             "counts": counts, "checks": checks,
         }))
+    }
+}
+
+/// `{device}` is unknown, `{message, state}` does not go now, `{message, reason}` did not work.
+fn not_synced(text: &str) -> Error {
+    let refusal: Value = serde_json::from_str(text).unwrap_or_default();
+    let message = refusal["message"].as_str().unwrap_or(text);
+    if let Some(device) = refusal["device"].as_str() {
+        Error::not_found("device", device)
+    } else if refusal["state"] == true {
+        Error::invalid_state(message)
+    } else if refusal["reason"].is_string() {
+        Error::validation(message).with(json!({ "reason": refusal["reason"] }))
+    } else {
+        Error::new(Code::Unavailable, message)
     }
 }
 

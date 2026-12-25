@@ -1,3 +1,4 @@
+import { isMotionReduced } from "./useReducedMotion.js";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
@@ -203,7 +204,7 @@ export async function presentNotch(state: {
     return invoke<boolean>("notch_present", {
       state: {
         ...state,
-        reducedMotion: matchMedia("(prefers-reduced-motion: reduce)").matches,
+        reducedMotion: isMotionReduced(),
       },
     });
   // The browser preview stands in for the native window: it takes the requested size too, so the
@@ -424,6 +425,9 @@ export async function exportJson(name: string, contents: string): Promise<string
   setTimeout(() => URL.revokeObjectURL(url), 1000);
   return name;
 }
+
+/** A folder for syncing, picked in the system's dialog. Null when it was cancelled. */
+export const pickFolder = () => invoke<string | null>("pick_folder");
 
 /**
  * Save an attachment where the person chooses. The host fetches it from the runtime itself and

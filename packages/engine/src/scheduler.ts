@@ -123,6 +123,9 @@ export class Scheduler {
     if (this.running) this.reschedule();
   }
 
+  /** Asked for before reminders that are late go out: they may have been seen on another computer. */
+  beforeCatchUp: (() => Promise<void>) | null = null;
+
   start(): void {
     if (this.running) return;
     this.running = true;
@@ -229,8 +232,13 @@ export class Scheduler {
   }
 
   private async runTick(catchUp: boolean): Promise<void> {
-    const nowMs = this.engine.now().getTime();
+    let nowMs = this.engine.now().getTime();
     const wokeUp = this.lastObservedAt !== null && nowMs - this.lastObservedAt > this.sleepGapMs;
+    if ((catchUp || wokeUp) && this.beforeCatchUp) {
+      await this.beforeCatchUp();
+      if (!this.engine.db.open) return;
+      nowMs = this.engine.now().getTime();
+    }
     this.lastStartedAt = nowMs;
     if (nowMs >= this.quietTransitionAt) {
       this.quietTransitionAt = Infinity;

@@ -113,6 +113,7 @@ pub const PROGRAM: Program = Program {
         command("review", "", "one week: what got done, focused time, and what was put off", &[&[
             ("-d, --date <date>", "any day of that week; default this week"),
         ]]),
+        command("sync", "", "syncing with other computers: where, when, and which ones", &[&[("--now", "sync first")]]),
         command("context", "", "runtime time/timezone context", &[]),
         command("periodic add", "<title...>", "create an enabled rule in one call", &[PERIODIC]),
         command("periodic list", "", "", &[&[("-q, --query <text>", "")]]),

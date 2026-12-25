@@ -29,6 +29,8 @@ import {
   type ActivityEntry,
   type WeekReview,
   type PhoneSnapshot,
+  type ConnectSyncInput,
+  type SyncSnapshot,
   type UpdatePhoneInput,
 } from "@todocue/shared";
 
@@ -190,6 +192,11 @@ export class TodoCueClient {
   next() {
     return this.request<NextResult>("GET", "/next");
   }
+  sync() { return this.request<SyncSnapshot>("GET", "/sync"); }
+  connectSync(input: ConnectSyncInput) { return this.request<SyncSnapshot>("POST", "/sync/connect", input); }
+  runSync() { return this.request<SyncSnapshot>("POST", "/sync/run", {}); }
+  disconnectSync() { return this.request<SyncSnapshot>("POST", "/sync/disconnect", {}); }
+  removeSyncDevice(id: string) { return this.request<SyncSnapshot>("DELETE", `/sync/devices/${encodeURIComponent(id)}`); }
   phone() { return this.request<PhoneSnapshot>("GET", "/phone"); }
   updatePhone(input: UpdatePhoneInput) { return this.request<PhoneSnapshot>("PATCH", "/phone", input); }
   testPhone(language: "zh-CN" | "en") { return this.request<PhoneSnapshot>("POST", "/phone/test", { language }); }

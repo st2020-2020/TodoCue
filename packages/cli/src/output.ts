@@ -1,4 +1,4 @@
-import { TodoCueError, type RecurrenceRule, type Reminder, type Series, type Task, type WeekReview } from "@todocue/shared";
+import { TodoCueError, type RecurrenceRule, type Reminder, type Series, type SyncSnapshot, type Task, type WeekReview } from "@todocue/shared";
 import { formatLocal, localDateOf } from "@todocue/engine";
 
 export interface OutputOptions {
@@ -91,6 +91,17 @@ export function formatSeriesLine(s: Series): string {
 
 const span = (minutes: number): string =>
   minutes < 60 ? `${minutes} 分` : `${Math.floor(minutes / 60)} 小时${minutes % 60 ? ` ${minutes % 60} 分` : ""}`;
+
+export function formatSync(s: SyncSnapshot): string {
+  if (!s.kind) return "没有开启。在桌面应用的「设置 › 数据 › 多台电脑同步」里打开。";
+  return [
+    `${s.kind}  ${s.place}${s.user ? `  ${s.user}` : ""}`,
+    `上次同步  ${s.lastAt ?? "还没有"}`,
+    ...(s.error ? [`没有成功  ${s.error.code}: ${s.error.detail}`] : []),
+    ...(s.waitingFiles ? [`附件在路上  ${s.waitingFiles}`] : []),
+    ...s.devices.map((d) => `  ${d.name}  ${d.self ? "这台电脑" : `有改动 ${d.at}`}`),
+  ].join("\n");
+}
 
 export function formatReview(r: WeekReview): string {
   const out = [

@@ -4,12 +4,14 @@ import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
 import { checkRelease, checkVersions } from "./release.mjs";
 import { buildWindowsInstallers, windowsInstallerPlan } from "./windows-bundler.mjs";
+import { signatureOf, signingPlan } from "./windows-signing.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 if (process.platform !== "win32" || !["x64", "arm64"].includes(process.arch)) throw new Error("Build on a Windows x64 or ARM64 runner");
 const version = checkVersions(root);
 const plan = windowsInstallerPlan(version, process.arch, process.argv.slice(2));
 if (process.argv.includes("--release")) checkRelease(root, process.env.GITHUB_REF_TYPE === "tag" ? process.env.GITHUB_REF_NAME : undefined);
+const signed = signingPlan(process.env) !== null;
 const arch = process.arch, target = `${arch === "arm64" ? "aarch64" : "x86_64"}-pc-windows-msvc`;
 const native = path.join(root, "apps/desktop/src-tauri");
 function run(command, args, opts = {}) { execFileSync(command, args, { cwd: root, stdio: "inherit", ...opts }); }
@@ -49,4 +51,9 @@ for (const [name, from] of [["todocue-cli", built], ["todocue-runtime", built], 
 if (execFileSync(path.join(built, "todocue-cli.exe"), ["--version"], { encoding: "utf8" }).trim() !== version) throw new Error("crates/ has another version than package.json");
 fs.cpSync(path.join(root, "skills/todocue"), path.join(staging, "skills/todocue"), { recursive: true });
 fs.writeFileSync(path.join(staging, "THIRD-PARTY-NOTICES.txt"), notices());
-await buildWindowsInstallers({ root, target, npm, plan });
+await buildWindowsInstallers({ root, target, npm, plan, signed });
+for (const { name } of plan) {
+  const signature = signatureOf(path.join(root, "apps/desktop/build", name));
+  if (signed && !signature) throw new Error(`${name} came out unsigned`);
+  console.log(signature ? `${name}: signed by ${signature.signer}${signature.stamped ? "" : ", without a timestamp"}` : `${name}: not signed`);
+}

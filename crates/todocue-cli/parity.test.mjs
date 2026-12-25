@@ -44,7 +44,7 @@ test.after(async () => { await server.stop(); fs.rmSync(home, { recursive: true,
 
 const READS = () => [
   ['list'], ['ls', '--all'], ['list', '-s', 'done,todo', '--project', '工作'], ['list', '-q', '周报'], ['list', '--from', 'today', '--to', '+3d', '--limit', '2'], ['list', '--project', '没有'],
-  ['today'], ['next'], ['next', '--all'], ['show', ids.plain], ['show', ids.done], ['context'], ['series', 'list'], ['series', 'list', '--stopped'], ['series', 'show', ids.series], ['review'], ['review', '--date', 'yesterday'],
+  ['today'], ['next'], ['next', '--all'], ['show', ids.plain], ['show', ids.done], ['context'], ['series', 'list'], ['series', 'list', '--stopped'], ['series', 'show', ids.series], ['review'], ['review', '--date', 'yesterday'], ['sync'], ['sync', '--now'],
   ['reminders'], ['reminders', '--task', ids.plain], ['reminders', '-s', 'failed'], ['attachments', 'list', ids.plain], ['attachments', 'list', ids.done],
   ['periodic', 'list'], ['periodic', 'list', '-q', '没有'], ['periodic', 'show', ids.rule], ['periodic', 'history', ids.rule], ['export'],
 ];

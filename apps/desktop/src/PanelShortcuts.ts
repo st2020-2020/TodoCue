@@ -9,6 +9,7 @@ import type { PanelRoute as Route } from "./panelVisibility.js";
 export interface PanelShortcutActions {
   route: Route;
   navigate(route: Route): void;
+  toggleCalendar(): void;
   closeMenu(): void;
   closeDelete(): void;
   cancelMove(): void;
@@ -73,7 +74,7 @@ function perform(intent: ShortcutIntent, actions: PanelShortcutActions) {
     case "back": actions.back(); break;
     case "clearSearch": actions.clearSearch(); break;
     case "hide": void hidePanel(); break;
-    case "toggleCalendar": actions.navigate(actions.route === "calendar" ? "list" : "calendar"); break;
+    case "toggleCalendar": actions.toggleCalendar(); break;
     case "undo": actions.undo(intent.action); break;
     case "newTask": actions.newTask(); break;
     case "focusSearch": actions.focusQuickAdd(); break;

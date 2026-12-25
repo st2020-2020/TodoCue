@@ -17,11 +17,17 @@ const years = holidays as Record<string, { off: string[]; work: string[] } | und
 /** The last year whose holidays are known; later ones count Monday to Friday. */
 export const HOLIDAYS_THROUGH = Math.max(...Object.keys(years).map(Number));
 
-export function isWorkday(date: string): boolean {
+/** What the announcement says about this day: a public holiday, a make-up workday, or nothing. */
+export function holidayMark(date: string): "off" | "work" | null {
   const year = years[date.slice(0, 4)];
   const day = date.slice(5);
-  if (year?.work.includes(day)) return true;
-  if (year?.off.some((range) => day >= range.slice(0, 5) && day <= range.slice(6))) return false;
+  if (year?.work.includes(day)) return "work";
+  return year?.off.some((range) => day >= range.slice(0, 5) && day <= range.slice(6)) ? "off" : null;
+}
+
+export function isWorkday(date: string): boolean {
+  const mark = holidayMark(date);
+  if (mark) return mark === "work";
   const weekday = new Date(`${date}T00:00:00Z`).getUTCDay();
   return weekday !== 0 && weekday !== 6;
 }

@@ -173,6 +173,7 @@ export function PanelTaskList({
   onTriageDismiss,
   todayLayout,
   onTodayLayout,
+  onCalendar,
   onSchedule,
   onResize,
   actions,
@@ -212,6 +213,7 @@ export function PanelTaskList({
   /** Today as a list or as a timeline (remembered per device). */
   todayLayout: "list" | "timeline";
   onTodayLayout: (layout: "list" | "timeline") => void;
+  onCalendar: () => void;
   /** Give a task a clock time today (the timeline's drag and drop). */
   onSchedule: (task: Task, minutes: number) => Promise<unknown>;
   onResize: (task: Task, minutes: number) => Promise<unknown>;
@@ -316,6 +318,14 @@ export function PanelTaskList({
               <span>{layout === "list" ? t("listLayout") : t("timelineLayout")}</span>
             </button>
           ))}
+        </motion.div>
+      )}
+      {/* The same corner as today's switch: these days as a list, or as a month. */}
+      {view === "upcoming" && platform === "windows" && board && (
+        <motion.div className="today-mode" role="group" aria-label={t("upcomingLayoutLabel")} {...glide}>
+          <strong>{visibleCount > 0 && <>{t("daysAhead")}<i>{visibleCount}</i></>}</strong>
+          <button type="button" aria-pressed="true" title={t("listLayout")}><Icon name="list" size={16} /><span>{t("listLayout")}</span></button>
+          <button type="button" aria-pressed="false" title={t("monthLayout")} onClick={onCalendar}><Icon name="calendar" size={16} /><span>{t("monthLayout")}</span></button>
         </motion.div>
       )}
       <AnimatePresence initial={false} mode="popLayout">

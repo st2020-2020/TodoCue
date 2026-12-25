@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { motionLoad } from "./motionLoad.js";
 
 interface MediaPreference {
   readonly matches: boolean;
@@ -26,6 +27,12 @@ export function mediaPreferenceStore(query: () => MediaPreference) {
   };
 }
 const preference = mediaPreferenceStore(() => window.matchMedia("(prefers-reduced-motion: reduce)"));
+const subscribe = (listener: () => void) => {
+  const stops = [preference.subscribe(listener), motionLoad.subscribe(listener)];
+  return () => { for (const stop of stops) stop(); };
+};
+/** The system asks for less motion, or this computer cannot keep up with it. */
+export const isMotionReduced = () => preference.getSnapshot() || motionLoad.isLite();
 export function useReducedMotion(): boolean {
-  return useSyncExternalStore(preference.subscribe, preference.getSnapshot, preference.getServerSnapshot);
+  return useSyncExternalStore(subscribe, isMotionReduced, preference.getServerSnapshot);
 }

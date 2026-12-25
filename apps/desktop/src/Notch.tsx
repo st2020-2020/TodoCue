@@ -1,4 +1,5 @@
 import { useReducedMotion } from "./useReducedMotion.js";
+import { watchMovement } from "./motionLoad.js";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { AnimatePresence, motion } from "motion/react";
@@ -146,6 +147,7 @@ export function Notch() {
     hovered: false,
     foreground: true,
   });
+  useEffect(() => watchMovement(), [expanded]);
   const interaction = useRef({ expanded, pinned });
   interaction.current = { expanded, pinned };
   displayState.current = {

@@ -10,6 +10,7 @@ export * from "./export.js";
 export * from "./planner.js";
 export * from "./review.js";
 export * from "./phone.js";
+export * from "./sync.js";
 export * from "./workflow.js";
 export * from "./inbox.js";
 export * from "./checklists.js";

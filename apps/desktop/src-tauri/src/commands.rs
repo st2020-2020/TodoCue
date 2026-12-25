@@ -94,6 +94,23 @@ pub(crate) async fn save_file(
     Ok(Some(path.to_string_lossy().into_owned()))
 }
 
+/// A folder to sync through. `None` means the dialog was cancelled.
+#[tauri::command]
+pub(crate) async fn pick_folder(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    let chosen = tauri::async_runtime::spawn_blocking(move || {
+        let mut dialog = app.dialog().file();
+        if let Some(window) = app.get_webview_window("panel") {
+            dialog = dialog.set_parent(&window);
+        }
+        dialog.blocking_pick_folder()
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    let path = chosen.map(|chosen| chosen.into_path().map_err(|e| e.to_string())).transpose()?;
+    Ok(path.map(|path| path.to_string_lossy().into_owned()))
+}
+
 /// The panel's own "Quit TodoCue" entry. The background runtime keeps delivering reminders.
 #[tauri::command]
 pub(crate) fn app_quit(app: tauri::AppHandle) {
@@ -160,5 +177,6 @@ pub(crate) fn invoke_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> boo
         super::commands::export_json,
         super::commands::open_data_dir,
         super::commands::save_file,
+        super::commands::pick_folder,
     ]
 }

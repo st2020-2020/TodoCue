@@ -2,6 +2,7 @@ import { createRoot } from "react-dom/client";
 import { MotionConfig } from "motion/react";
 import { native, panelBackdrop, platform } from "./bridge.js";
 import { applyTextScale, readTextScale } from "./textScale.js";
+import { installMotionLoad } from "./motionLoad.js";
 import { Panel } from "./Panel.js";
 import { Notch } from "./Notch.js";
 import { CaptureBar } from "./CaptureBar.js";
@@ -18,6 +19,7 @@ document.body.dataset.surface = notch ? "notch" : capture ? "capture" : "panel";
 installContextMenuGuard();
 document.body.dataset.platform = platform;
 applyTextScale(readTextScale());
+installMotionLoad();
 // Another window (the panel menu) changed the size: follow it.
 window.addEventListener("storage", (event) => { if (event.key === "todocue.textScale") applyTextScale(readTextScale()); });
 if (!notch && !capture) void panelBackdrop().then((backdrop) => { document.body.dataset.backdrop = backdrop; });

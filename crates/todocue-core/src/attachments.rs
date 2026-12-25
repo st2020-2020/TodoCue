@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 
-const MAX_BYTES: usize = 10 * 1024 * 1024;
+pub const MAX_BYTES: usize = 10 * 1024 * 1024;
 const MAX_TASK_BYTES: usize = 30 * 1024 * 1024;
 const MAX_FILES: usize = 20;
 const COLUMNS: &str = "id, task_id, name, media_type, size, sha256, created_at";
