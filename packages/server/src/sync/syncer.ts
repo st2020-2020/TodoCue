@@ -19,7 +19,7 @@ const FORMAT = 1;
 const MINUTE = 60_000, DAY = 86_400_000;
 /** Changes usually come in twos and threes: wait for the last one. */
 const SETTLE_MS = 3_000;
-const POLL_MS = { folder: 30_000, webdav: 60_000 } as const;
+const POLL_MS = { folder: 15_000, webdav: 60_000 } as const;
 const RETRY_MS = [30_000, MINUTE, 2 * MINUTE, 5 * MINUTE];
 /** `.new` is folded into `.all` when it holds this many records, or after this long. */
 const FOLD_AT = 300, FOLD_AFTER_MS = 7 * DAY;

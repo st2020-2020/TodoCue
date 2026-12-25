@@ -211,7 +211,16 @@ fn redact(text: &str) -> String {
 
 /// Standard output of a command that must end in time. A helper's error line is output too, so the
 /// exit code does not matter here.
-fn run_limited(mut command: Command, limit: Duration) -> Result<String, String> {
+///
+/// Even starting it can take half a minute: a virus scanner looks at a program it has never seen
+/// inside the very call that starts it. Whoever asked gets an answer in time all the same.
+fn run_limited(command: Command, limit: Duration) -> Result<String, String> {
+    let (sender, answer) = std::sync::mpsc::channel();
+    std::thread::spawn(move || drop(sender.send(run_to_end(command, limit))));
+    answer.recv_timeout(limit + Duration::from_millis(500)).unwrap_or_else(|_| Err("timed out".into()))
+}
+fn run_to_end(mut command: Command, limit: Duration) -> Result<String, String> {
+    let start = Instant::now();
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -229,7 +238,7 @@ fn run_limited(mut command: Command, limit: Duration) -> Result<String, String> 
         let _ = stdout.by_ref().take(1024 * 1024).read_to_string(&mut text);
         text
     });
-    let start = Instant::now();
+    // One that starts after its time is up is stopped before it can show anything.
     while child.try_wait().map_err(|error| error.to_string())?.is_none() {
         if start.elapsed() > limit {
             let _ = child.kill();

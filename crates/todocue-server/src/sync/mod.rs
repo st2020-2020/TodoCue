@@ -34,7 +34,7 @@ const FILE: &str = "sync.json";
 const FORMAT: i64 = 1;
 /// Changes usually come in twos and threes: wait for the last one.
 const SETTLE_MS: i64 = 3_000;
-const POLL_FOLDER_MS: i64 = 30_000;
+const POLL_FOLDER_MS: i64 = 15_000;
 const POLL_WEB_MS: i64 = MINUTE_MS;
 const RETRY_MS: [i64; 4] = [30_000, MINUTE_MS, 2 * MINUTE_MS, 5 * MINUTE_MS];
 /// `.new` is folded into `.all` when it holds this many records, or after this long.

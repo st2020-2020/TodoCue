@@ -85,7 +85,7 @@ export async function runWindowsBundler(command, args, { cwd, attempts = 3, retr
       child.once("close", (code, signal) => resolve({ code, signal }));
     });
     if (result.code === 0) return;
-    const transient = /failed to bundle project:[^\r\n]*\bPeer disconnected\b/.test(tail);
+    const transient = /failed to bundle project:[^\r\n]*\b(?:Peer disconnected|unexpected end of file)\b/.test(tail);
     if (!result.signal && transient && attempt < attempts) {
       console.warn(`Tauri download disconnected; retrying bundle (${attempt + 1}/${attempts})`);
       await setTimeout(retryDelayMs * attempt);

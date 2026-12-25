@@ -115,7 +115,7 @@ test("Windows bundler fails once on deterministic errors even if earlier output 
 });
 
 test("Windows bundler bounds repeated transport failures and propagates failure", async t => {
-  const f = fixture(t, 'console.error("failed to bundle project: `Peer disconnected`"); process.exit(1);');
+  const f = fixture(t, 'console.error("failed to bundle project: `io: unexpected end of file`"); process.exit(1);');
   await assert.rejects(runWindowsBundler(process.execPath, [f.script], { cwd: f.cwd, retryDelayMs: 0 }), error => error.code === 1);
   assert.equal(f.count(), 3);
   assert.equal(fs.existsSync(path.join(f.cwd, "installer.exe")), false);
