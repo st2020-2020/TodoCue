@@ -805,7 +805,7 @@ dependencies = [
 
 [[package]]
 name = "todocue-cli"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "base64",
  "serde_json",
@@ -815,7 +815,7 @@ dependencies = [
 
 [[package]]
 name = "todocue-core"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "base64",
  "getrandom 0.3.4",
@@ -842,7 +842,7 @@ dependencies = [
 
 [[package]]
 name = "todocue-server"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "aes-gcm",
  "base64",
@@ -861,7 +861,7 @@ dependencies = [
 
 [[package]]
 name = "todocue-service"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "serde_json",
  "sha2",
