@@ -1,3 +1,4 @@
+import { isMotionReduced } from "./useReducedMotion.js";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
@@ -8,6 +9,7 @@ import {
 } from "@todocue/client";
 import { RuntimeEvent, type RuntimeEvent as Event } from "@todocue/shared";
 import { revealKind, type RevealMode } from "./model.js";
+import { translate } from "./i18n.js";
 
 export interface ConnectionState {
   online: boolean;
@@ -20,11 +22,17 @@ export interface DesktopSettings {
   height: number;
   notchEnabled: boolean;
   notchDisplay: { id: string; name: string } | null;
-  notchPlacement: "top" | "left" | "right";
+  notchPlacement: "top" | "left" | "right" | "bottom";
+  notchOffset?: number;
   quietFullscreen: boolean;
   /** Time away from the computer counts as the break a habit reminder asks for (host reads the idle time). */
   awayCountsAsBreak: boolean;
+  /** What a due reminder sounds like (Windows; `sound.rs`). */
+  reminderSound: "system" | "chime" | "drop" | "wood" | "off";
   shortcut: string | null;
+  captureShortcut: string | null;
+  selectionShortcut: string | null;
+  commandKey: "k" | "j" | "l";
   autostart: boolean;
 }
 export const native = isTauri();
@@ -32,8 +40,11 @@ import { platform, type Platform } from "./platform.js";
 /** The one place the host OS is read from the WebView lives in platform.ts. */
 export { platform, type Platform };
 export interface NotchMetrics { bandHeight: number; compactWidth: number; housingWidth: number }
+export const initialNotchMetrics: NotchMetrics = platform === "windows"
+  ? { bandHeight: 26, compactWidth: 88, housingWidth: 0 }
+  : { bandHeight: 32, compactWidth: 229, housingWidth: 185 };
 export async function loadNotchMetrics(): Promise<NotchMetrics> {
-  return native ? invoke<NotchMetrics>("notch_metrics") : { bandHeight: 32, compactWidth: 229, housingWidth: 185 };
+  return native ? invoke<NotchMetrics>("notch_metrics") : initialNotchMetrics;
 }
 export interface NotchDisplay {
   id: string;
@@ -54,9 +65,14 @@ export const defaults: DesktopSettings = {
   notchEnabled: true,
   notchDisplay: null,
   notchPlacement: "top",
+  notchOffset: 0.5,
   quietFullscreen: true,
   awayCountsAsBreak: true,
+  reminderSound: "system",
   shortcut: null,
+  captureShortcut: platform === "windows" ? "Control+Alt+KeyN" : null,
+  selectionShortcut: platform === "windows" ? "Control+Alt+Shift+KeyN" : null,
+  commandKey: "k",
   autostart: false,
 };
 
@@ -76,6 +92,11 @@ async function request(input: Request): Promise<TransportResponse> {
   return { status: response.status, body: await response.json() };
 }
 export const client = new TodoCueClient({ transport: { request } });
+
+/** The last board the host saw, for a first paint that does not wait for the runtime. */
+export async function lastBoard(): Promise<unknown> {
+  return native ? invoke("runtime_last_board") : null;
+}
 
 export async function reconnectRuntime() {
   if (native) await invoke("runtime_reconnect");
@@ -161,8 +182,11 @@ export async function openTaskComposer() {
       new CustomEvent("todocue:route", { detail: { kind: "new_task" } }),
     );
 }
-export async function hidePanel() {
-  if (native) await invoke("panel_hide");
+export async function hidePanel(reason: "manual" | "blur" = "manual") {
+  if (native) await invoke("panel_hide", { automatic: reason === "blur" });
+}
+export async function previewEdge() {
+  if (native) await invoke("preview_edge");
 }
 export async function startDrag() {
   if (native) await invoke("panel_drag");
@@ -180,7 +204,7 @@ export async function presentNotch(state: {
     return invoke<boolean>("notch_present", {
       state: {
         ...state,
-        reducedMotion: matchMedia("(prefers-reduced-motion: reduce)").matches,
+        reducedMotion: isMotionReduced(),
       },
     });
   // The browser preview stands in for the native window: it takes the requested size too, so the
@@ -211,6 +235,21 @@ export async function revealTask(id: string, mode?: RevealMode) {
   } else if (mode)
     window.dispatchEvent(new CustomEvent("todocue:route", { detail: { kind: revealKind(mode), id } }));
   else window.dispatchEvent(new CustomEvent("todocue:reveal", { detail: id }));
+}
+
+/** "mica" when the Windows panel has the system backdrop behind it (the shell may then be see-through). */
+export async function panelBackdrop(): Promise<"mica" | "none"> {
+  return native && platform === "windows" ? invoke<"mica" | "none">("panel_backdrop").catch(() => "none" as const) : "none";
+}
+
+/** The quick-capture bar's host calls (no-ops in a plain browser). */
+export async function captureHide() { if (native) await invoke("capture_hide"); }
+export async function captureResize(height: number) { if (native) await invoke("capture_resize", { height }); }
+export async function captureClipboard(): Promise<string | null> {
+  return native ? invoke<string | null>("capture_clipboard").catch(() => null) : null;
+}
+export async function onCaptureShow(handler: (seed: string) => void): Promise<() => void> {
+  return native ? listen<string>("capture:show", (event) => handler(event.payload ?? "")) : () => {};
 }
 
 export async function canShowNotch() {
@@ -255,7 +294,7 @@ export async function requestNotificationPermission(language: string): Promise<s
 }
 export async function openNotificationSettings(language: string): Promise<string> {
   const { ok } = await client.openNotificationSettings();
-  if (ok) return language === "en" ? "Opened the system notification settings" : "已打开系统通知设置";
+  if (ok) return translate(language)("notificationSettingsOpened");
   return openSettingsFailureLabel(platform, language);
 }
 export async function sendTestNotification(language: string): Promise<string> {
@@ -346,6 +385,9 @@ export async function sendAppleSync(command: AppleSyncCommand): Promise<string |
   const { message } = await invoke<{ message: string | null }>("apple_sync_command", { command });
   return message;
 }
+export async function playSound(name: DesktopSettings["reminderSound"]): Promise<void> {
+  if (native) await invoke("play_sound", { name });
+}
 export async function copyText(text: string): Promise<boolean> {
   try {
     await navigator.clipboard.writeText(text);
@@ -383,6 +425,9 @@ export async function exportJson(name: string, contents: string): Promise<string
   setTimeout(() => URL.revokeObjectURL(url), 1000);
   return name;
 }
+
+/** A folder for syncing, picked in the system's dialog. Null when it was cancelled. */
+export const pickFolder = () => invoke<string | null>("pick_folder");
 
 /**
  * Save an attachment where the person chooses. The host fetches it from the runtime itself and

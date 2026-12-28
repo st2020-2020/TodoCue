@@ -1,0 +1,21 @@
+[package]
+name = "todocue-service"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Installs, starts and stops the TodoCue background runtime on Windows"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+# Without `preserve_order`: the desktop app links this crate and must keep its own JSON order.
+serde_json = "1"
+sha2 = "0.10"
+
+[target.'cfg(windows)'.dependencies]
+windows-registry = "0.6"
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation", "Win32_Security", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging",
+] }

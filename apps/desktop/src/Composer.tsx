@@ -2,6 +2,7 @@ import { useReducedMotion } from "./useReducedMotion.js";
 import { useEffect, useRef, useState, useLayoutEffect, type CSSProperties } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
+  HOLIDAYS_THROUGH,
   MAX_ATTACHMENT_BYTES,
   MAX_ATTACHMENTS,
   MAX_TASK_ATTACHMENT_BYTES,
@@ -12,15 +13,28 @@ import {
 } from "@todocue/shared";
 import { client } from "./bridge.js";
 import { DatePicker } from "./DatePicker.js";
-import { dateOf, dayLabel, shiftDate, weekdayLabels } from "./dates.js";
+import { dateOf, dayLabel, ruleLabel, shiftDate, weekdayLabels } from "./dates.js";
 import { Icon, type IconName } from "./icons.js";
-import { draftPayload, newDraft, startRepeat, validateDraft, type TaskDraft } from "./drafts.js";
+import { draftPayload, newDraft, repeatRule, startRepeat, upcomingDates, validateDraft, type TaskDraft } from "./drafts.js";
 import { describeError } from "./errors.js";
 import { chord, isSubmitChord } from "./platform.js";
 import { motionTokens } from "./tokens.js";
 import { isCompositionKey } from "./quickAdd.js";
 import { useTextAreaSize } from "./useTextAreaSize.js";
+import { translate } from "./i18n.js";
 import { AttachmentGallery, AttachmentPreview, type FilePreview } from "./Attachments.js";
+
+const REPEATS = [
+  ["none", "不重复", "Never"], ["daily", "每天", "Daily"], ["workday", "工作日", "Workdays"], ["weekly", "每周", "Weekly"],
+  ["monthly", "每月", "Monthly"], ["yearly", "每年", "Yearly"], ["interval", "隔几天", "Every…"],
+] as const satisfies readonly (readonly [TaskDraft["repeat"], string, string])[];
+
+/** "1月5日 周二", with the year when it is another one. */
+function shortDay(date: string, language: string, today: string): string {
+  const year = date.slice(0, 4) === today.slice(0, 4) ? undefined : "numeric";
+  return new Intl.DateTimeFormat(language, { timeZone: "UTC", year, month: "short", day: "numeric", weekday: "short" })
+    .format(new Date(`${date}T12:00:00Z`));
+}
 
 export function Composer({
   task,
@@ -97,18 +111,22 @@ export function Composer({
     if (!popover) return;
     const rect = anchors.current.get(popover)?.getBoundingClientRect();
     if (!rect) return;
-    const height = Math.min(
-      popup.current?.scrollHeight ?? 260,
-      innerHeight - 100,
-    );
-    setPopupPosition({
-      left: Math.max(20, Math.min(rect.left, innerWidth - 280)),
-      top:
-        rect.bottom + height + 16 < innerHeight
-          ? rect.bottom + 8
-          : Math.max(80, rect.top - height - 8),
-    });
-  }, [popover]);
+    const place = () => {
+      const box = popup.current;
+      const height = Math.min(box?.scrollHeight ?? 260, innerHeight - 100);
+      const below = rect.bottom + 8;
+      setPopupPosition({
+        left: Math.max(14, Math.min(rect.left, innerWidth - (box?.offsetWidth ?? 280) - 14)),
+        // Below its chip, or above it; where neither has room, as low as it goes and still ends inside.
+        top: below + height + 8 < innerHeight ? below : rect.top - height - 8 >= 80 ? rect.top - height - 8 : Math.max(80, innerHeight - height - 14),
+      });
+    };
+    place();
+    // Choosing another kind of repeat changes how tall it is.
+    const watch = new ResizeObserver(place);
+    for (const child of popup.current?.children ?? []) watch.observe(child);
+    return () => watch.disconnect();
+  }, [popover, draft.repeat]);
   const zh = language !== "en";
   const label = (zhText: string, enText: string) => (zh ? zhText : enText);
   function update(patch: Partial<TaskDraft>) {
@@ -224,6 +242,7 @@ export function Composer({
       if (mounted.current) setBusy(false);
     }
   }
+  const repeatedAs = repeatRule(draft);
   const chips: { key: string; icon: IconName; title: string }[] = [
     {
       key: "schedule",
@@ -250,13 +269,12 @@ export function Composer({
       key: "repeat",
       icon: "repeat",
       title:
-        draft.repeat === "none"
-          ? label("重复", "Repeat")
-          : draft.repeat === "daily"
-            ? label("每天", "Daily")
-            : label("每周", "Weekly"),
+        repeatedAs
+          ? draft.repeat === "weekly" ? label("每周", "Weekly") : ruleLabel(repeatedAs, language)
+          : label("重复", "Repeat"),
     },
   ];
+  const comingUp = repeatedAs ? upcomingDates(repeatedAs, draft.start, today, draft.end) : [];
   const keptAttachments = task?.attachments.filter(file => !draft.removed.includes(file.id)) ?? [];
   const attachmentCount = keptAttachments.length + draft.uploads.length;
   const activeChip = (key: string) => key === "schedule" ? draft.scheduledMode !== "none" || draft.dueMode !== "none" || !!draft.reminder
@@ -559,28 +577,69 @@ export function Composer({
                   )}
                   {popover === "repeat" && (
                     <>
-                      <div className="segment">
-                        {(["none", "daily", "weekly"] as const).map(
-                          (repeat, index) => (
+                      <div className="segment repeat-kinds">
+                        {REPEATS.map(([repeat, name, english]) => (
+                          <button
+                            type="button"
+                            key={repeat}
+                            className={draft.repeat === repeat ? "selected" : ""}
+                            aria-pressed={draft.repeat === repeat}
+                            disabled={!!task}
+                            onClick={() =>
+                              update({
+                                repeat,
+                                ...(draft.repeat === "none" && repeat !== "none" ? startRepeat(draft) : {}),
+                              })
+                            }
+                          >
+                            {label(name, english)}
+                          </button>
+                        ))}
+                      </div>
+                      {draft.repeat === "monthly" && (
+                        <div className="repeat-month-days" role="group" aria-label={label("每月几号", "Day of the month")}>
+                          {Array.from({ length: 31 }, (_, index) => index + 1).map((day) => (
                             <button
                               type="button"
-                              key={repeat}
-                              className={
-                                draft.repeat === repeat ? "selected" : ""
-                              }
-                              disabled={!!task}
-                              onClick={() =>
-                                update({
-                                  repeat,
-                                  ...(draft.repeat === "none" && repeat !== "none" ? startRepeat(draft) : {}),
-                                })
-                              }
+                              key={day}
+                              aria-pressed={draft.monthDay === day}
+                              aria-label={day === 31 ? label("最后一天", "Last day") : label(`${day} 日`, `Day ${day}`)}
+                              className={`${draft.monthDay === day ? "selected" : ""}${day === 31 ? " last-day" : ""}`}
+                              onClick={() => update({ monthDay: day })}
                             >
-                              {zh ? ["不重复", "每天", "每周"][index] : repeat}
+                              {day === 31 ? label("最后一天", "Last day") : day}
                             </button>
-                          ),
-                        )}
-                      </div>
+                          ))}
+                        </div>
+                      )}
+                      {draft.repeat === "interval" && (
+                        <div className="every-days">
+                          <label>
+                            {label("每", "Every")}
+                            <input
+                              type="text"
+                              inputMode="numeric"
+                              aria-label={label("间隔天数", "Days between")}
+                              value={draft.every}
+                              onChange={(event) => update({ every: event.target.value })}
+                            />
+                            {label("天一次", "days")}
+                          </label>
+                          <span>
+                            {[2, 3, 7, 14, 30].map((days) => (
+                              <button
+                                type="button"
+                                key={days}
+                                className={draft.every === String(days) ? "selected" : ""}
+                                aria-pressed={draft.every === String(days)}
+                                onClick={() => update({ every: String(days) })}
+                              >
+                                {days}
+                              </button>
+                            ))}
+                          </span>
+                        </div>
+                      )}
                       {draft.repeat === "weekly" && (
                         <div className="weekday-picker">
                           {["一", "二", "三", "四", "五", "六", "日"].map(
@@ -616,7 +675,7 @@ export function Composer({
                       {draft.repeat !== "none" && (
                         <>
                           <label className="field-row">
-                            {label("开始日期", "Starts")}
+                            {draft.repeat === "yearly" ? label("每年的这一天", "Every year on") : label("开始日期", "Starts")}
                             <input
                               type="date"
                               value={draft.start}
@@ -671,8 +730,18 @@ export function Composer({
                               />
                             )}
                           </div>
+                          {comingUp.length > 0 && (
+                            <p className="repeat-preview" aria-live="polite">
+                              <span>{label("接下来", "Next")}</span>
+                              {comingUp.map((date) => <b key={date}>{shortDay(date, language, today)}</b>)}
+                            </p>
+                          )}
                           <p className="settings-hint">
-                            {label("按所选日期自动重复，每次可单独编辑或跳过。", "Repeats on the chosen days; each one can be edited or skipped.")}
+                            {draft.repeat === "workday"
+                              ? label(`法定节假日跳过，调休补班日照常。放假安排已收录到 ${HOLIDAYS_THROUGH} 年。`, `Skips public holidays in mainland China and includes make-up workdays; known through ${HOLIDAYS_THROUGH}.`)
+                              : draft.repeat === "monthly" && draft.monthDay > 28 && draft.monthDay < 31
+                                ? label("没有这一天的月份，算在最后一天。", "Months without that day use their last one.")
+                                : label("每次可单独编辑或跳过。", "Each one can be edited or skipped.")}
                           </p>
                         </>
                       )}
@@ -847,10 +916,10 @@ function TimeField({
             onMode(event.target.value as TaskDraft["scheduledMode"])
           }
         >
-          <option value="none">{language === "en" ? "None" : "不设置"}</option>
-          <option value="date">{language === "en" ? "Date" : "全天"}</option>
+          <option value="none">{translate(language)("scheduleNone")}</option>
+          <option value="date">{translate(language)("scheduleDate")}</option>
           <option value="time">
-            {language === "en" ? "Date and time" : "具体时间"}
+            {translate(language)("scheduleDateTime")}
           </option>
         </select>
       </label>

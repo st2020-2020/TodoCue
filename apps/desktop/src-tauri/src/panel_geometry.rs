@@ -38,6 +38,30 @@ pub fn resize(
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Dragged to any size on any screen, whatever its scaling and wherever it lies.
+    #[test]
+    fn panels_stay_inside_the_free_part_of_every_screen() {
+        let screens = [
+            ((0.0, 0.0, 1366.0, 720.0), 1.0),
+            ((0.0, 0.0, 2560.0, 1504.0), 2.0),
+            ((-3840.0, -300.0, 3840.0, 2088.0), 1.5),
+            ((320.0, -1440.0, 2560.0, 1380.0), 1.25),
+            ((2560.0, 400.0, 1080.0, 1836.0), 1.75),
+        ];
+        for (area, scale) in screens {
+            for (dx, dy) in [(0.0, 0.0), (0.5, 0.3), (0.9, 0.9)] {
+                let frame = (area.0 + area.2 * dx, area.1 + area.3 * dy, 340.0 * scale, 680.0 * scale);
+                for (west, desired) in [(true, 100.0), (true, 600.0), (true, 5000.0), (false, 100.0), (false, 5000.0)] {
+                    let (x, y, width, height) = resize(west, frame, area, scale, desired);
+                    let inside = x >= area.0
+                        && y >= area.1
+                        && x + width <= area.0 + area.2 + 0.01
+                        && y + height <= area.1 + area.3 + 0.01;
+                    assert!(inside, "{x},{y} {width}x{height} on {area:?} at {scale}");
+                }
+            }
+        }
+    }
     #[test]
     fn moved_panels_resize_inside_their_actual_remaining_working_area() {
         let frame = (20.0, 200.0, 340.0, 680.0);

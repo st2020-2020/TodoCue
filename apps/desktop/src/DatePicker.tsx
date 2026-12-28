@@ -6,7 +6,10 @@ export function DatePicker({
   value,
   language,
   onChange,
+  min,
 }: {
+  /** The first day that can be picked. */
+  min?: string;
   value: string;
   language: string;
   onChange: (date: string) => void;
@@ -60,6 +63,7 @@ export function DatePicker({
             key={date}
             aria-label={date}
             aria-pressed={date === value}
+            disabled={!!min && date < min}
             className={`${date === value ? "selected" : ""} ${date.slice(0, 7) === month ? "" : "other-month"}`}
             onClick={() => {
               onChange(date);

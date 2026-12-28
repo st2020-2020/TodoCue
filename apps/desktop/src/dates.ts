@@ -1,4 +1,4 @@
-import type { Task, UpdateTaskInput, Series } from "@todocue/shared";
+import { occursOn, type Task, type UpdateTaskInput, type Series } from "@todocue/shared";
 import type { UndoAction } from "./toast.js";
 import { DateTime, Info } from "luxon";
 
@@ -26,15 +26,23 @@ export function calendarTitle(span: "month" | "week", anchor: string, language: 
   const days = calendarDays("week", anchor, firstDay);
   const year = days.every(day => day.slice(0, 4) === today.slice(0, 4)) ? undefined : "numeric";
   const formatter = new Intl.DateTimeFormat(language, { year, month: "short", day: "numeric", timeZone: "UTC" });
-  return `${formatter.format(date(days[0]!))} – ${formatter.format(date(days[6]!))}`;
+  // "12月21日 – 27日", "Dec 21 – 27": naming the same month twice does not fit beside the arrows.
+  const last = !year && days[0]!.slice(0, 7) === days[6]!.slice(0, 7)
+    ? `${Number(days[6]!.slice(-2))}${language === "en" ? "" : "日"}` : formatter.format(date(days[6]!));
+  return `${formatter.format(date(days[0]!))} – ${last}`;
+}
+/** Making a formatter costs far more than using one, and a calendar page asks for hundreds of days. */
+const dayFormats = new Map<string, Intl.DateTimeFormat>();
+function dayFormat(timezone: string): Intl.DateTimeFormat {
+  let format = dayFormats.get(timezone);
+  if (!format) {
+    format = new Intl.DateTimeFormat("en-CA", { timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit" });
+    dayFormats.set(timezone, format);
+  }
+  return format;
 }
 export function dateOf(instant: string, timezone: string): string {
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone: timezone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).formatToParts(new Date(instant));
+  const parts = dayFormat(timezone).formatToParts(new Date(instant));
   const value = (type: string) =>
     parts.find((part) => part.type === type)?.value;
   return `${value("year")}-${value("month")}-${value("day")}`;
@@ -47,12 +55,29 @@ export function planDate(task: Task): string | null {
     (task.dueAt ? dateOf(task.dueAt, task.timezone) : null)
   );
 }
-export function calendarBucket(tasks: Task[], day: string) {
-  const planned = tasks.filter(task => task.status === "todo" && planDate(task) === day);
-  const history = tasks.filter(task => task.status !== "todo" && planDate(task) === day);
-  const deadlines = tasks.filter(task => task.status === "todo" && planDate(task) !== day &&
-    (task.dueDate ?? (task.dueAt ? dateOf(task.dueAt, task.timezone) : null)) === day);
-  return { planned, history, deadlines };
+export interface DayTasks { planned: Task[]; history: Task[]; deadlines: Task[] }
+/** What each day holds, worked out once for the whole page; order is kept. */
+export function calendarIndex(tasks: Task[]): Map<string, DayTasks> {
+  const days = new Map<string, DayTasks>();
+  const at = (day: string) => {
+    let found = days.get(day);
+    if (!found) days.set(day, found = { planned: [], history: [], deadlines: [] });
+    return found;
+  };
+  for (const task of tasks) {
+    const plan = planDate(task);
+    if (plan) at(plan)[task.status === "todo" ? "planned" : "history"].push(task);
+    const due = task.status === "todo" ? task.dueDate ?? (task.dueAt ? dateOf(task.dueAt, task.timezone) : null) : null;
+    if (due && due !== plan) at(due).deadlines.push(task);
+  }
+  return days;
+}
+export function calendarBucket(tasks: Task[], day: string): DayTasks {
+  return calendarIndex(tasks).get(day) ?? { planned: [], history: [], deadlines: [] };
+}
+/** How full a day looks on the month grid, 0 to 5: five open tasks and fifty are both "full". */
+export function dayFill(open: number): number {
+  return Math.min(5, open);
 }
 export function shiftDate(date: string, days: number): string {
   const value = new Date(`${date}T12:00:00Z`);
@@ -139,77 +164,122 @@ export function instantLabel(instant: string, timezone: string, language: string
   }).format(new Date(`${day}T12:00:00Z`));
   return `${label} ${time}`;
 }
-/** "每日" / "每周 一、三" — weekly rules name their weekdays. */
+/**
+ * A task's zone the way people say it ("北美太平洋时间 · GMT-8", "Pacific Time · GMT-8"), or null when
+ * it is the zone this computer is already in. Falls back to the IANA id if the platform cannot name it.
+ */
+export function zoneLabel(timezone: string, language: string, at: Date = new Date(), local?: string): string | null {
+  const here = local ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+  if (timezone === here) return null;
+  try {
+    const part = (style: "longGeneric" | "shortOffset") => new Intl.DateTimeFormat(language, { timeZone: timezone, timeZoneName: style })
+      .formatToParts(at).find((item) => item.type === "timeZoneName")?.value;
+    const name = part("longGeneric"), offset = part("shortOffset");
+    return name && offset ? `${name} · ${offset}` : timezone;
+  } catch {
+    return timezone;
+  }
+}
+/** "每日" / "每周 一、三" / "每月 5 日" — the rule itself, without its time. */
 export function ruleLabel(rule: Series["rule"], language: string): string {
   const en = language === "en";
-  if (rule.kind === "daily") return en ? "Daily" : "每日";
+  switch (rule.kind) {
+    case "daily": return en ? "Daily" : "每日";
+    case "workday": return en ? "Workdays (China)" : "工作日";
+    case "interval": return en ? `Every ${rule.days} days` : `每 ${rule.days} 天`;
+    case "monthly":
+      if (rule.day === 31) return en ? "Last day of the month" : "每月最后一天";
+      return en ? `Monthly on day ${rule.day}` : `每月 ${rule.day} 日`;
+    case "yearly": {
+      const date = new Date(Date.UTC(2024, rule.month - 1, rule.day));
+      return en ? `Yearly on ${new Intl.DateTimeFormat("en", { timeZone: "UTC", month: "short", day: "numeric" }).format(date)}`
+        : `每年 ${rule.month} 月 ${rule.day} 日`;
+    }
+  }
   const names = en ? ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] : weekdayLabels(language, 1, false);
   const days = [...rule.weekdays].sort((a, b) => a - b).map((day) => names[day - 1]).filter(Boolean);
   return `${en ? "Weekly" : "每周"} ${days.join(en ? ", " : "、")}`;
 }
-export function reschedule(task: Task, date: string): UpdateTaskInput {
-  if (!task.scheduledAt)
-    return {
-      expectedVersion: task.version,
-      scheduledDate: date,
-      scheduledAt: null,
-    };
-  const time = DateTime.fromISO(task.scheduledAt).setZone(task.timezone).toFormat("HH:mm:ss.SSS");
-  // Resolve once, in the task's zone; confirmation and the write use this same instant.
-  const instant = DateTime.fromISO(`${date}T${time}`, { zone: task.timezone }).toUTC().toISO();
-  if (!instant) throw new Error("Invalid planned date");
+export type RescheduleMode = "plan" | "reminder" | "all";
+
+function checkedDay(date: string, zone: string): string {
+  if (!DATE_PATTERN.test(date) || DateTime.fromISO(date, { zone }).toISODate() !== date)
+    throw new Error("Invalid planned date or timezone");
+  return date;
+}
+
+function moveInstant(value: string, date: string, zone: string) {
+  const original = DateTime.fromISO(value, { zone });
+  if (!original.isValid) throw new Error("Invalid task time");
+  if (original.toISODate() === date) return { instant: value, adjusted: false };
+  const clock = original.toFormat("HH:mm:ss.SSS");
+  const moved = DateTime.fromISO(`${date}T${clock}`, { zone });
+  if (!moved.isValid || moved.toISODate() !== date) throw new Error("Invalid local date");
+  const offsets = moved.getPossibleOffsets();
+  const first = offsets.reduce((earliest, candidate) => candidate < earliest ? candidate : earliest);
   return {
-    expectedVersion: task.version,
-    scheduledAt: instant,
-    scheduledDate: null,
-    timezone: task.timezone,
+    instant: first.toUTC().toISO()!,
+    adjusted: offsets.length > 1 || first.toFormat("HH:mm:ss.SSS") !== clock,
   };
 }
-/**
- * "Move to tomorrow" from a task's menu, ported from the native client's
- * `TaskRescheduling.tomorrow`. Unlike `reschedule` (the calendar's drag semantics, which leave
- * the deadline alone), this also moves a deadline that falls before tomorrow, so an overdue or
- * due-today task actually leaves Today. Future deadlines are kept. Times of day are preserved
- * and resolved once, in the task's own zone.
- */
-export function rescheduleToTomorrow(task: Task, today: string): UpdateTaskInput {
-  const tomorrow = shiftDate(today, 1);
+
+export function previewReschedule(task: Task, date: string, mode: RescheduleMode, now = Date.now()) {
   const zone = task.timezone;
-  const moved = (value: string): string => {
-    const time = DateTime.fromISO(value).setZone(zone).toFormat("HH:mm:ss.SSS");
-    const instant = DateTime.fromISO(`${tomorrow}T${time}`, { zone }).toUTC().toISO();
-    if (!instant) throw new Error("Invalid planned date");
-    return instant;
+  checkedDay(date, zone);
+  const dayOf = (value: string) => dateOf(value, zone);
+  const anchor = planDate(task) ?? (task.reminderAt ? dayOf(task.reminderAt) : date);
+  const days = DateTime.fromISO(date, { zone: "utc" }).diff(DateTime.fromISO(anchor, { zone: "utc" }), "days").days;
+  let adjustedTime = false;
+  let expiredReminder = false;
+  const shiftInstant = (value: string) => {
+    const moved = moveInstant(value, shiftDate(dayOf(value), days), zone);
+    adjustedTime ||= moved.adjusted;
+    return moved.instant;
   };
-  const patch: UpdateTaskInput = { expectedVersion: task.version };
-  if (task.scheduledAt) {
-    patch.scheduledAt = moved(task.scheduledAt);
-    patch.scheduledDate = null;
-    patch.timezone = zone;
-  } else {
-    patch.scheduledDate = tomorrow;
-    patch.scheduledAt = null;
+  const patch: UpdateTaskInput = {
+    expectedVersion: task.version,
+    scheduledDate: task.scheduledAt ? null : date,
+    scheduledAt: task.scheduledAt ? shiftInstant(task.scheduledAt) : null,
+  };
+  if (days && mode !== "plan" && task.reminderAt) {
+    const reminder = shiftInstant(task.reminderAt);
+    expiredReminder = Date.parse(reminder) <= now;
+    patch.reminderAt = expiredReminder ? null : reminder;
   }
-  const tomorrowStart = DateTime.fromISO(tomorrow, { zone }).toMillis();
-  if (task.dueAt) {
-    if (Date.parse(task.dueAt) < tomorrowStart) {
-      patch.dueAt = moved(task.dueAt);
-      patch.dueDate = null;
-      patch.timezone = zone;
-    }
-  } else if (task.dueDate && task.dueDate < tomorrow) {
-    patch.dueDate = tomorrow;
-    patch.dueAt = null;
+  if (days && mode === "all" && (task.dueDate || task.dueAt)) {
+    patch.dueAt = task.dueAt ? shiftInstant(task.dueAt) : null;
+    patch.dueDate = task.dueDate ? checkedDay(shiftDate(task.dueDate, days), zone) : null;
+  }
+  if (patch.scheduledAt || patch.dueAt || patch.reminderAt) patch.timezone = zone;
+  const dueAt = patch.dueAt === undefined ? task.dueAt : patch.dueAt;
+  const dueDay = dueAt ? dayOf(dueAt) : patch.dueDate ?? task.dueDate;
+  const afterDeadline = (day: string, instant?: string | null) => !!dueDay && (
+    day > dueDay || (day === dueDay && !!instant && !!dueAt && Date.parse(instant) > Date.parse(dueAt))
+  );
+  const pastDeadline = afterDeadline(date, patch.scheduledAt);
+  const reminderPastDeadline = !!patch.reminderAt && afterDeadline(dayOf(patch.reminderAt), patch.reminderAt);
+  return { patch, pastDeadline, reminderPastDeadline, expiredReminder, adjustedTime };
+}
+
+export function reschedule(task: Task, date: string, mode: RescheduleMode = "plan", now = Date.now()): UpdateTaskInput {
+  return previewReschedule(task, date, mode, now).patch;
+}
+
+export function rescheduleToTomorrow(task: Task, today: string, mode?: RescheduleMode): UpdateTaskInput {
+  const tomorrow = shiftDate(checkedDay(today, "UTC"), 1);
+  const patch = reschedule(task, tomorrow, mode);
+  if (mode) return patch;
+  const dueDay = task.dueDate ?? (task.dueAt ? dateOf(task.dueAt, task.timezone) : null);
+  if (dueDay && dueDay < tomorrow) {
+    patch.dueDate = task.dueAt ? null : tomorrow;
+    patch.dueAt = task.dueAt ? moveInstant(task.dueAt, tomorrow, task.timezone).instant : null;
+    if (patch.dueAt) patch.timezone = task.timezone;
   }
   return patch;
 }
 
-export function landsAfterDeadline(task: Task, date: string): boolean {
-  const day = task.dueDate ?? (task.dueAt ? dateOf(task.dueAt, task.timezone) : null);
-  if (!day) return false;
-  if (date > day) return true;
-  const moved = reschedule(task, date).scheduledAt;
-  return !!(moved && task.dueAt && Date.parse(moved) > Date.parse(task.dueAt));
+export function landsAfterDeadline(task: Task, date: string, mode: RescheduleMode = "plan"): boolean {
+  return previewReschedule(task, date, mode).pastDeadline;
 }
 export function ghostDates(
   series: Series,
@@ -227,19 +297,14 @@ export function ghostDates(
     day <= to && (!series.endDate || day <= series.endDate) && safety < 3660;
     safety++, day = shiftDate(day, 1)
   ) {
-    const weekday = new Date(`${day}T12:00:00Z`).getUTCDay() || 7;
-    if (
-      (series.rule.kind === "daily" ||
-        series.rule.weekdays.includes(weekday)) &&
-      !existing.has(`${series.id}:${day}`)
-    )
-      output.push(day);
+    if (occursOn(series.rule, series.startDate, day) && !existing.has(`${series.id}:${day}`)) output.push(day);
   }
   return output;
 }
 
-/** What “undo” puts back after a reschedule: the plan, plus a deadline only if it was moved too. */
-export function rescheduleUndo(before: Task, after: Task): Extract<UndoAction, { kind: "reschedule" }> {
+export type RescheduleUndo = Extract<UndoAction, { kind: "reschedule" }>;
+
+export function rescheduleUndo(before: Task, after: Task): RescheduleUndo {
   const dueMoved = before.dueDate !== after.dueDate || before.dueAt !== after.dueAt;
   return {
     kind: "reschedule",
@@ -248,6 +313,23 @@ export function rescheduleUndo(before: Task, after: Task): Extract<UndoAction, {
     scheduledAt: before.scheduledAt,
     timezone: before.timezone,
     ...(dueMoved ? { dueDate: before.dueDate, dueAt: before.dueAt } : {}),
+    ...(before.reminderAt !== after.reminderAt ? { reminderAt: before.reminderAt } : {}),
     expectedVersion: after.version,
   };
+}
+
+export function rescheduleUndoPatch(action: RescheduleUndo, now = Date.now()): UpdateTaskInput {
+  const patch: UpdateTaskInput = {
+    expectedVersion: action.expectedVersion,
+    scheduledDate: action.scheduledDate,
+    scheduledAt: action.scheduledAt,
+  };
+  if (action.dueDate !== undefined) {
+    patch.dueDate = action.dueDate;
+    patch.dueAt = action.dueAt;
+  }
+  if (action.reminderAt !== undefined)
+    patch.reminderAt = action.reminderAt && Date.parse(action.reminderAt) > now ? action.reminderAt : null;
+  if (patch.scheduledAt || patch.dueAt || patch.reminderAt) patch.timezone = action.timezone;
+  return patch;
 }

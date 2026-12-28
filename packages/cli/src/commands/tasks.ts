@@ -2,21 +2,31 @@ import type { Command } from "commander";
 import fs from "node:fs/promises";
 import { readAttachments } from "../attachments.js";
 import { randomUUID } from "node:crypto";
-import type { CreateTaskInput, Priority, UpdateTaskInput } from "@todocue/shared";
+import { TodoCueError, type CreateTaskInput, type Priority, type SnoozeInput, type UpdateTaskInput } from "@todocue/shared";
 import { formatLocal } from "@todocue/engine";
 import type { TodoCueClient } from "@todocue/server";
-import { formatReminderLine, formatSeriesLine, formatTaskDetail, formatTaskLine, print, whenOf, type OutputOptions } from "../output.js";
-import { parseWeekdays, resolveDate, resolveInstant } from "../timeargs.js";
+import { formatReminderLine, formatReview,
+  formatSync, formatSeriesLine, formatTaskDetail, formatTaskLine, print, whenOf, type OutputOptions } from "../output.js";
+import { parseRepeat, resolveDate, resolveInstant } from "../timeargs.js";
 
 type Ctx = { client: () => TodoCueClient; out: () => OutputOptions };
+
+function wholeNumber(value: string, option: string): number {
+  if (!/^\d+$/.test(value) || !Number.isSafeInteger(Number(value))) throw TodoCueError.validation(`${option} requires a whole number`);
+  return Number(value);
+}
+
+function versionGuard(value: string | undefined): { expectedVersion?: number } {
+  return value === undefined ? {} : { expectedVersion: wholeNumber(value, "--expect") };
+}
 
 function timeOptions(cmd: Command): Command {
   return cmd
     .option("--attach <file>", "attach a local file (repeat for multiple files)", (value: string, previous: string[]) => [...previous, value], [] as string[])
     .option("-n, --notes <text>", "notes")
     .option("-p, --project <name>", "project")
-    .option("-P, --priority <level>", "none|low|medium|high")
-    .option("-e, --estimate <minutes>", "estimated minutes")
+    .option("-P, --priority <level>", "none (普通) | low (低) | medium (重要) | high (紧急)")
+    .option("-e, --estimate <minutes>", "estimated minutes (integer, 0–43200)")
     .option("-d, --date <date>", "plan date: YYYY-MM-DD | today | tomorrow | +Nd")
     .option("-a, --at <time>", 'plan time: HH:mm | "tomorrow 09:00" | "YYYY-MM-DD HH:mm" | +30m | ISO')
     .option("--due <date>", "due date (same forms as --date)")
@@ -30,14 +40,23 @@ export function registerTaskCommands(program: Command, ctx: Ctx): void {
     program
       .command("add <title...>")
       .description("create a task (add --repeat for a recurring series)")
-      .option("--repeat <rule>", "daily | weekly")
+      .option("--repeat <rule>", "daily | weekly | monthly | yearly | workday | interval")
       .option("--weekdays <list>", "for weekly: mon,wed,fri or 1,3,5")
+      .option("--on <day>", "for monthly: 1-31 (31 = last day of the month); for yearly: MM-DD")
+      .option("--every <days>", "for interval: every so many days (2-365), counted from the first date")
       .option("--time <HH:mm>", "recurring: local time of each instance")
       .option("--remind-time <HH:mm>", "recurring: local reminder time of each instance")
       .option("--start <date>", "recurring: first date")
       .option("--end <date>", "recurring: last date")
       .option("--idempotency-key <key>", "reuse to make retries safe"),
   ).action(async (titleParts: string[], opts) => {
+    const repeat = parseRepeat(opts);
+    if (!opts.repeat && [opts.time, opts.remindTime, opts.start, opts.end].some(v => v !== undefined)) {
+      throw TodoCueError.validation("--time, --remind-time, --start and --end require --repeat");
+    }
+    if (opts.repeat && (opts.due !== undefined || opts.dueAt !== undefined)) {
+      throw TodoCueError.validation("set a deadline on an individual occurrence, not the series");
+    }
     const client = ctx.client();
     const context = await client.context();
     const input: CreateTaskInput = { title: titleParts.join(" ") };
@@ -45,15 +64,15 @@ export function registerTaskCommands(program: Command, ctx: Ctx): void {
     if (opts.notes) input.notes = opts.notes;
     if (opts.project) input.project = opts.project;
     if (opts.priority) input.priority = opts.priority as Priority;
-    if (opts.estimate) input.estimateMinutes = Number.parseInt(opts.estimate, 10);
+    if (opts.estimate !== undefined) input.estimateMinutes = wholeNumber(opts.estimate, "--estimate");
     if (opts.date) input.scheduledDate = resolveDate(opts.date, context);
     if (opts.at) input.scheduledAt = resolveInstant(opts.at, context);
     if (opts.due) input.dueDate = resolveDate(opts.due, context);
     if (opts.dueAt) input.dueAt = resolveInstant(opts.dueAt, context);
     if (opts.remind) input.reminderAt = resolveInstant(opts.remind, context);
     if (opts.tz) input.timezone = opts.tz;
-    if (opts.repeat) {
-      input.repeat = opts.repeat === "weekly" ? { kind: "weekly", weekdays: parseWeekdays(opts.weekdays ?? "") } : { kind: "daily" };
+    if (repeat) {
+      input.repeat = repeat;
       if (opts.time) input.scheduledTime = opts.time;
       if (opts.remindTime) input.reminderTime = opts.remindTime;
       if (opts.start) input.startDate = resolveDate(opts.start, context);
@@ -143,6 +162,8 @@ export function registerTaskCommands(program: Command, ctx: Ctx): void {
       .command("edit <id>")
       .description("edit fields (use --clear-<field> to unset)")
       .option("-t, --title <title>")
+      .option("--remove-attachment <id>", "remove an attachment in the same edit (repeatable)", (id: string, ids: string[]) => [...ids, id], [] as string[])
+      .option("--clear-estimate", "clear the estimated duration")
       .option("--clear-schedule")
       .option("--clear-due")
       .option("--clear-remind")
@@ -152,7 +173,19 @@ export function registerTaskCommands(program: Command, ctx: Ctx): void {
   ).action(async (id: string, opts) => {
     const client = ctx.client();
     const context = await client.context();
-    const patch: UpdateTaskInput = {};
+    for (const [name, clear, ...values] of [
+      ["estimate", opts.clearEstimate, opts.estimate],
+      ["schedule", opts.clearSchedule, opts.date, opts.at],
+      ["due", opts.clearDue, opts.due, opts.dueAt],
+      ["remind", opts.clearRemind, opts.remind],
+      ["project", opts.clearProject, opts.project],
+      ["notes", opts.clearNotes, opts.notes],
+    ]) {
+      if (clear && values.some(v => v !== undefined)) throw TodoCueError.validation(`cannot set a value and --clear-${name} in the same edit`);
+    }
+    const patch: UpdateTaskInput = versionGuard(opts.expect);
+    if (opts.removeAttachment?.length) patch.removeAttachmentIds = opts.removeAttachment;
+    if (opts.clearEstimate) patch.estimateMinutes = null;
     if (opts.attach?.length) patch.addAttachments = await readAttachments(opts.attach);
     if (opts.title) patch.title = opts.title;
     if (opts.notes) patch.notes = opts.notes;
@@ -160,7 +193,7 @@ export function registerTaskCommands(program: Command, ctx: Ctx): void {
     if (opts.project) patch.project = opts.project;
     if (opts.clearProject) patch.project = null;
     if (opts.priority) patch.priority = opts.priority as Priority;
-    if (opts.estimate) patch.estimateMinutes = Number.parseInt(opts.estimate, 10);
+    if (opts.estimate !== undefined) patch.estimateMinutes = wholeNumber(opts.estimate, "--estimate");
     if (opts.date) patch.scheduledDate = resolveDate(opts.date, context);
     if (opts.at) patch.scheduledAt = resolveInstant(opts.at, context);
     if (opts.clearSchedule) {
@@ -176,32 +209,31 @@ export function registerTaskCommands(program: Command, ctx: Ctx): void {
     if (opts.remind) patch.reminderAt = resolveInstant(opts.remind, context);
     if (opts.clearRemind) patch.reminderAt = null;
     if (opts.tz) patch.timezone = opts.tz;
-    if (opts.expect) patch.expectedVersion = Number.parseInt(opts.expect, 10);
     const res = await client.updateTask(id, patch);
     print(ctx.out(), res, () => `updated\n${formatTaskLine(res.task)}`);
   });
 
-  const simple = (name: string, desc: string, fn: (c: TodoCueClient, id: string, v?: number) => Promise<{ task: import("@todocue/shared").Task }>) =>
+  const simple = (name: string, desc: string, fn: (c: TodoCueClient, id: string, guard: ReturnType<typeof versionGuard>) => Promise<{ task: import("@todocue/shared").Task }>) =>
     program
       .command(`${name} <id>`)
       .description(desc)
       .option("--expect <version>", "expected version")
       .action(async (id: string, opts) => {
-        const res = await fn(ctx.client(), id, opts.expect ? Number.parseInt(opts.expect, 10) : undefined);
+        const res = await fn(ctx.client(), id, versionGuard(opts.expect));
         print(ctx.out(), res, () => `${name}: ${res.task.status}\n${formatTaskLine(res.task)}`);
       });
-  simple("done", "complete a task", (c, id, v) => c.completeTask(id, v ? { expectedVersion: v } : {}));
-  simple("reopen", "reopen (undo complete/cancel/skip)", (c, id, v) => c.reopenTask(id, v ? { expectedVersion: v } : {}));
-  simple("cancel", "cancel a task", (c, id, v) => c.cancelTask(id, v ? { expectedVersion: v } : {}));
-  simple("skip", "skip a recurring instance", (c, id, v) => c.skipTask(id, v ? { expectedVersion: v } : {}));
+  simple("done", "complete a task", (c, id, guard) => c.completeTask(id, guard));
+  simple("reopen", "reopen (undo complete/cancel/skip)", (c, id, guard) => c.reopenTask(id, guard));
+  simple("cancel", "cancel a task", (c, id, guard) => c.cancelTask(id, guard));
+  simple("skip", "skip a recurring instance", (c, id, guard) => c.skipTask(id, guard));
 
   program
     .command("delete <id>")
     .alias("rm")
-    .description("permanently delete a task with its reminders and attachments (cannot be undone; use cancel to keep history)")
+    .description("move a task to the recycle bin for 7 days (use cancel to keep it in task history)")
     .option("--expect <version>", "expected version")
     .action(async (id: string, opts) => {
-      const res = await ctx.client().deleteTask(id, opts.expect ? { expectedVersion: Number.parseInt(opts.expect, 10) } : {});
+      const res = await ctx.client().deleteTask(id, versionGuard(opts.expect));
       print(ctx.out(), res, () => `deleted\n${formatTaskLine(res.task)}`);
     });
 
@@ -210,11 +242,16 @@ export function registerTaskCommands(program: Command, ctx: Ctx): void {
     .description("move the reminder later (default 10 minutes)")
     .option("-m, --minutes <n>")
     .option("-u, --until <time>", "same forms as --at")
+    .option("--expect <version>", "expected version")
     .action(async (id: string, opts) => {
+      if (opts.minutes !== undefined && opts.until !== undefined) throw TodoCueError.validation("choose --minutes or --until, not both");
+      const body: SnoozeInput = versionGuard(opts.expect);
+      if (opts.minutes !== undefined) {
+        if (!/^\d+$/.test(opts.minutes)) throw TodoCueError.validation("minutes must be a whole number");
+        body.minutes = Number(opts.minutes);
+      }
       const client = ctx.client();
-      const body: { minutes?: number; until?: string } = {};
-      if (opts.minutes) body.minutes = Number.parseInt(opts.minutes, 10);
-      if (opts.until) body.until = resolveInstant(opts.until, await client.context());
+      if (opts.until !== undefined) body.until = resolveInstant(opts.until, await client.context());
       const res = await client.snoozeTask(id, body);
       print(ctx.out(), res, () => `snoozed until ${formatLocal(res.task.reminderAt!, res.task.timezone)}\n${formatTaskLine(res.task)}`);
     });
@@ -226,7 +263,7 @@ export function registerTaskCommands(program: Command, ctx: Ctx): void {
   });
   attachments.command("add <taskId> <files...>").option("--expect <version>").option("--idempotency-key <key>")
     .action(async (id: string, files: string[], opts) => {
-      const res = await ctx.client().addAttachments(id, { files: await readAttachments(files), expectedVersion: opts.expect ? Number(opts.expect) : undefined },
+      const res = await ctx.client().addAttachments(id, { files: await readAttachments(files), ...versionGuard(opts.expect) },
         { idempotencyKey: opts.idempotencyKey ?? randomUUID() });
       print(ctx.out(), res, () => `attached; ${res.task.attachments.length} file(s)\n${formatTaskLine(res.task)}`);
     });
@@ -238,7 +275,7 @@ export function registerTaskCommands(program: Command, ctx: Ctx): void {
     });
   attachments.command("remove <taskId> <attachmentId>").option("--expect <version>")
     .action(async (id: string, attachmentId: string, opts) => {
-      const res = await ctx.client().removeAttachment(id, attachmentId, { expectedVersion: opts.expect ? Number(opts.expect) : undefined });
+      const res = await ctx.client().removeAttachment(id, attachmentId, versionGuard(opts.expect));
       print(ctx.out(), res, () => `removed attachment; ${res.task.attachments.length} file(s) remain`);
     });
 
@@ -259,7 +296,7 @@ export function registerTaskCommands(program: Command, ctx: Ctx): void {
     .description("stop a series; future instances are cancelled, history kept")
     .option("--expect <version>")
     .action(async (id: string, opts) => {
-      const res = await ctx.client().stopSeries(id, opts.expect ? { expectedVersion: Number.parseInt(opts.expect, 10) } : {});
+      const res = await ctx.client().stopSeries(id, versionGuard(opts.expect));
       print(ctx.out(), res, () => `stopped ${res.series.id}; cancelled ${res.cancelledTaskIds.length} future instance(s)`);
     });
 
@@ -275,6 +312,26 @@ export function registerTaskCommands(program: Command, ctx: Ctx): void {
       if (opts.task) q.taskId = opts.task;
       const [res, context] = await Promise.all([client.listReminders(q), client.context()]);
       print(ctx.out(), res, () => (res.reminders.length ? res.reminders.map((r) => formatReminderLine(r, context.timezone)).join("\n") : "(no reminders)"));
+    });
+
+  program
+    .command("review")
+    .description("one week: what got done, focused time, and what was put off")
+    .option("-d, --date <date>", "any day of that week; default this week")
+    .action(async (opts) => {
+      const client = ctx.client();
+      const review = await client.review(opts.date ? resolveDate(opts.date, await client.context()) : undefined);
+      print(ctx.out(), review, () => formatReview(review));
+    });
+
+  program
+    .command("sync")
+    .description("syncing with other computers: where, when, and which ones")
+    .option("--now", "sync first")
+    .action(async (opts) => {
+      const client = ctx.client();
+      const sync = opts.now ? await client.runSync() : await client.sync();
+      print(ctx.out(), sync, () => formatSync(sync));
     });
 
   program

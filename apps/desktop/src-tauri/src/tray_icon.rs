@@ -1,7 +1,7 @@
-//! The Cue mark drawn for the tray: the ring with its gap and the dot, as in the original
-//! status item (`StatusItemController.cueImage`, an 18-point canvas). Rendered here so no image
-//! decoder or asset file is needed. macOS uses black as a template image; Windows and others use the
-//! signal orange, which reads on both light and dark taskbars.
+//! The mark in the tray. macOS: the ring with its gap and the dot, as in the original status item
+//! (`StatusItemController.cueImage`, an 18-point canvas), drawn here in black as a template image.
+//! Elsewhere: the app's own mark, drawn for each small size, so it is
+//! never scaled and reads on light and dark taskbars.
 
 const CANVAS: f64 = 18.0;
 const RING_CENTER: (f64, f64) = (8.0, 9.0);
@@ -11,7 +11,6 @@ const GAP_HALF_ANGLE_DEGREES: f64 = 38.0;
 const DOT_CENTER: (f64, f64) = (14.7, 9.0);
 const DOT_RADIUS: f64 = 1.7;
 
-pub const ORANGE: [u8; 3] = [0xF2, 0x6A, 0x2E];
 pub const TEMPLATE_BLACK: [u8; 3] = [0, 0, 0];
 
 fn coverage(x: f64, y: f64) -> f64 {
@@ -49,6 +48,19 @@ pub fn mark_rgba(size: u32, color: [u8; 3]) -> Vec<u8> {
     pixels
 }
 
+const TILES: [(u32, &[u8]); 5] = [
+    (16, include_bytes!("../icons/tray-16.rgba")),
+    (20, include_bytes!("../icons/tray-20.rgba")),
+    (24, include_bytes!("../icons/tray-24.rgba")),
+    (32, include_bytes!("../icons/tray-32.rgba")),
+    (48, include_bytes!("../icons/tray-48.rgba")),
+];
+
+/// The app's mark for a tray that shows `size` pixels: that size, or the next one up.
+pub fn tile(size: u32) -> (u32, &'static [u8]) {
+    TILES.into_iter().find(|(drawn, _)| *drawn >= size).unwrap_or(TILES[TILES.len() - 1])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -77,16 +89,28 @@ mod tests {
 
     #[test]
     fn colour_is_constant_so_it_works_as_a_template() {
-        let pixels = mark_rgba(22, ORANGE);
-        assert!(pixels.chunks(4).all(|p| p[..3] == ORANGE));
+        let pixels = mark_rgba(22, [0xF2, 0x6A, 0x2E]);
+        assert!(pixels.chunks(4).all(|p| p[..3] == [0xF2, 0x6A, 0x2E]));
         let template = mark_rgba(22, TEMPLATE_BLACK);
         assert!(template.chunks(4).all(|p| p[..3] == [0, 0, 0]));
     }
 
     #[test]
+    fn the_tile_fits_the_tray_and_shows_the_tick_and_the_cue() {
+        for (wanted, drawn) in [(16, 16), (18, 20), (20, 20), (24, 24), (28, 32), (32, 32), (40, 48), (64, 48)] {
+            assert_eq!(tile(wanted).0, drawn);
+        }
+        for (size, pixels) in TILES {
+            assert_eq!(pixels.len(), (size * size * 4) as usize);
+            assert!(pixels.chunks(4).any(|p| p[3] == 255 && p[0] > 230 && (150..210).contains(&p[1]) && p[2] < 110), "{size}: cue");
+            assert!(pixels.chunks(4).any(|p| p[3] == 255 && p[..3].iter().all(|c| *c > 230)), "{size}: tick");
+        }
+    }
+
+    #[test]
     fn it_is_symmetric_top_to_bottom() {
         let size = 36;
-        let pixels = mark_rgba(size, ORANGE);
+        let pixels = mark_rgba(size, TEMPLATE_BLACK);
         for row in 0..size / 2 {
             for column in 0..size {
                 let a = pixels[((row * size + column) * 4 + 3) as usize] as i16;

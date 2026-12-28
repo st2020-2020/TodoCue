@@ -9,8 +9,47 @@ use std::{
     },
     time::Duration,
 };
+#[cfg(windows)]
+use tauri::Manager;
 use tauri::{AppHandle, Emitter};
 use tokio::sync::{Mutex, RwLock};
+
+use crate::board_cache::BoardCache;
+
+/// How long one board response may serve other surfaces when nothing changed (see `board_cache`).
+const BOARD_REUSE: Duration = Duration::from_secs(1);
+/// While the runtime stays unreachable, set it up again after this long, then twice as long each
+/// time, up to `RETRY_MAX`: a crashed or never-started service used to need the Retry button.
+const RETRY_FIRST: Duration = Duration::from_secs(20);
+const RETRY_MAX: Duration = Duration::from_secs(300);
+/// How long the event stream may take to answer. Waking a sleeping runtime includes a Node start.
+const STREAM_ANSWER: Duration = Duration::from_secs(20);
+/// The last board this app received, so a new panel opens on tasks instead of "connecting".
+const LAST_BOARD: &str = "desktop-board.json";
+/// A recorded start failure older than this no longer explains the current state.
+const STARTUP_ERROR_FRESH: Duration = Duration::from_secs(15 * 60);
+
+/// The runtime's last start failure (`logs/startup-error.json`, written by the runtime and the
+/// Windows host), as "Runtime failed to start [CODE]: message", if it is recent.
+pub fn startup_error(home: &std::path::Path, now: std::time::SystemTime) -> Option<String> {
+    #[derive(Deserialize)]
+    struct Recorded {
+        code: Option<String>,
+        message: String,
+    }
+    let path = home.join("logs").join("startup-error.json");
+    // Each failed start rewrites the file, so its age is the age of the latest failure.
+    let written = std::fs::metadata(&path).and_then(|meta| meta.modified()).ok()?;
+    if now.duration_since(written).unwrap_or_default() > STARTUP_ERROR_FRESH {
+        return None;
+    }
+    let recorded: Recorded = serde_json::from_slice(&std::fs::read(&path).ok()?).ok()?;
+    let message: String = recorded.message.chars().take(300).collect();
+    Some(match recorded.code {
+        Some(code) => format!("Runtime failed to start [{code}]: {message}"),
+        None => format!("Runtime failed to start: {message}"),
+    })
+}
 
 #[derive(Clone, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -19,6 +58,61 @@ pub struct Connection {
     pub token: String,
     pub pid: u32,
     pub started_at: String,
+    #[serde(default)]
+    pub windows_sleeping: bool,
+}
+
+#[cfg(windows)]
+fn process_running(pid: u32) -> bool {
+    use windows::Win32::{
+        Foundation::{CloseHandle, WAIT_TIMEOUT},
+        System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE},
+    };
+    unsafe {
+        let Ok(process) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) else {
+            return false;
+        };
+        let running = WaitForSingleObject(process, 0) == WAIT_TIMEOUT;
+        let _ = CloseHandle(process);
+        running
+    }
+}
+
+#[cfg(windows)]
+fn sleeping_host(connection: &Connection) -> bool {
+    connection.windows_sleeping && process_running(connection.pid)
+}
+
+/// Written to the data directory after a successful Windows setup: which install set it up, at which version.
+#[cfg_attr(not(windows), allow(dead_code))]
+const SETUP_STAMP: &str = "desktop-setup.json";
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn setup_stamp(resources: &std::path::Path) -> String {
+    json!({
+        "resources": dunce::simplified(resources).to_string_lossy(),
+        "version": env!("CARGO_PKG_VERSION"),
+        // Versions before this field set up a Node runtime under the same version number.
+        "runtime": "native",
+    })
+    .to_string()
+}
+
+/// Whether launch can skip setup: this install, at this version, has set the data directory up and
+/// its background runtime is running. Anything this misses is caught by the automatic retry while
+/// offline (`RETRY_FIRST`).
+#[cfg_attr(not(windows), allow(dead_code))]
+fn launch_set_up(resources: &std::path::Path, home: &std::path::Path, running: impl Fn() -> bool) -> bool {
+    std::fs::read_to_string(home.join(SETUP_STAMP)).ok() == Some(setup_stamp(resources))
+        && home.join("windows-runtime.json").is_file()
+        // Setup also removes what an upgrade could not because it was in use (see `todocue-service`).
+        && !resources.join("runtime").join("bin").join("node.exe").exists()
+        && running()
+}
+
+/// The installed app next to `resources`, rather than a build folder.
+fn packaged(resources: &std::path::Path) -> bool {
+    resources.join(if cfg!(windows) { "skills" } else { "runtime" }).exists()
 }
 
 #[derive(Clone, Default, Serialize)]
@@ -36,6 +130,12 @@ pub struct Runtime {
     started: AtomicBool,
     bootstrap_error: RwLock<Option<String>>,
     bootstrap: Mutex<()>,
+    board: BoardCache,
+    last_board: Mutex<Option<Value>>,
+    /// A request to a sleeping runtime failed: it is not merely asleep, so stop calling it online.
+    wake_failed: AtomicBool,
+    /// Where the packaged runtime is, once `ensure_started` has run, for automatic retries.
+    resources: Mutex<Option<PathBuf>>,
 }
 
 #[derive(Deserialize)]
@@ -92,6 +192,20 @@ pub fn validate_path(path: &str) -> Result<(), String> {
         "doctor",
         "notifications",
         "export",
+        "desktop",
+        "focus",
+        "planner",
+        "reminder-policy",
+        "protection",
+        "trash",
+        "backups",
+        "inbox",
+        "checklists",
+        "activity",
+        "agent-review",
+        "review",
+        "phone",
+        "sync",
     ];
     if !allowed.contains(
         &path
@@ -110,6 +224,9 @@ impl Runtime {
         Self {
             home,
             client: reqwest::Client::builder()
+                // Only ever 127.0.0.1: an HTTP_PROXY / ALL_PROXY in the environment (common with
+                // proxy tools) must not route these requests away, or the app never connects.
+                .no_proxy()
                 .connect_timeout(Duration::from_secs(2))
                 .redirect(reqwest::redirect::Policy::none())
                 .build()
@@ -118,24 +235,70 @@ impl Runtime {
             started: AtomicBool::new(false),
             bootstrap_error: RwLock::new(None),
             bootstrap: Mutex::new(()),
+            board: BoardCache::new(BOARD_REUSE),
+            last_board: Mutex::new(None),
+            wake_failed: AtomicBool::new(false),
+            resources: Mutex::new(None),
         }
+    }
+    /// Why the runtime is unreachable, best first: setup failed, the runtime failed to start, or
+    /// the plain fallback.
+    async fn offline_reason(&self, fallback: String) -> String {
+        if let Some(message) = self.bootstrap_error.read().await.clone() {
+            return message;
+        }
+        startup_error(&self.home, std::time::SystemTime::now()).unwrap_or(fallback)
+    }
+    /// Set the runtime up again when it has stayed unreachable long enough (see `RETRY_FIRST`).
+    async fn retry_if_due(&self, app: &AppHandle, offline_since: &mut Option<tokio::time::Instant>, wait: &mut Duration) {
+        let now = tokio::time::Instant::now();
+        let since = *offline_since.get_or_insert(now);
+        if now.duration_since(since) < *wait {
+            return;
+        }
+        let Some(resources) = self.resources.lock().await.clone() else {
+            return;
+        };
+        let _ = self.ensure_started(app, resources).await;
+        *offline_since = Some(tokio::time::Instant::now());
+        *wait = (*wait * 2).min(RETRY_MAX);
+    }
+    /// App launch: set up only when needed (see `launch_set_up`); retries always set up.
+    pub async fn ensure_started_at_launch(
+        &self,
+        app: &AppHandle,
+        resources: PathBuf,
+    ) -> Result<(), String> {
+        #[cfg(windows)]
+        if launch_set_up(&resources, &self.home, || todocue_service::running(&self.home)) {
+            *self.resources.lock().await = Some(resources);
+            return Ok(());
+        }
+        self.ensure_started(app, resources).await
     }
     /// Startup and an explicit retry use the same serialized, idempotent installer.
     /// Run outside the UI thread; Windows task registration can take several seconds.
     pub async fn ensure_started(&self, app: &AppHandle, resources: PathBuf) -> Result<(), String> {
         let _guard = self.bootstrap.lock().await;
+        *self.resources.lock().await = Some(resources.clone());
         // A development host can use desktop:dev's external runtime.
-        if cfg!(debug_assertions) && !resources.join("runtime").exists() {
+        if cfg!(debug_assertions) && !packaged(&resources) {
             return Ok(());
         }
         let home = self.home.clone();
+        #[cfg(windows)]
+        let stamp = setup_stamp(&resources);
         let result =
             tauri::async_runtime::spawn_blocking(move || bootstrap_runtime(&resources, &home))
                 .await
                 .map_err(|error| error.to_string())
                 .and_then(|result| result);
         match &result {
-            Ok(()) => *self.bootstrap_error.write().await = None,
+            Ok(()) => {
+                *self.bootstrap_error.write().await = None;
+                #[cfg(windows)]
+                let _ = std::fs::write(self.home.join(SETUP_STAMP), stamp);
+            }
             Err(message) => self.bootstrap_failed(app, message.clone()).await,
         }
         result
@@ -163,7 +326,94 @@ impl Runtime {
     }
     pub async fn request(&self, input: Request) -> Result<Value, String> {
         validate_path(&input.path)?;
-        if !["GET", "POST", "PATCH", "DELETE"].contains(&input.method.as_str()) {
+        if input.method == "GET" && input.path == "/board" {
+            // Panel, notch and tray reload together after each change: let them share one fetch.
+            let result = self.board.get_or_fetch(|| self.send(input)).await;
+            return match result {
+                Ok(value) => {
+                    if value["status"] == 200 {
+                        self.remember_board(&value["body"]).await;
+                    }
+                    Ok(value)
+                }
+                // The recorded start failure says more than "error sending request".
+                Err(error) => {
+                    Err(startup_error(&self.home, std::time::SystemTime::now()).unwrap_or(error))
+                }
+            };
+        }
+        let write = input.method != "GET";
+        let result = self.send(input).await;
+        if write {
+            // After the write has committed (or failed), so no board read before it can be reused.
+            self.board.invalidate();
+        }
+        result
+    }
+    /// Keep the newest board in memory and, when its tasks or day changed, in the data directory.
+    async fn remember_board(&self, board: &Value) {
+        let mut last = self.last_board.lock().await;
+        let mark = |board: &Value| {
+            (
+                board["ordering"]["revision"].clone(),
+                board["context"]["today"].clone(),
+            )
+        };
+        let changed = last.as_ref().map(mark) != Some(mark(board));
+        *last = Some(board.clone());
+        if changed {
+            let saved = json!({ "version": env!("CARGO_PKG_VERSION"), "board": board }).to_string();
+            let path = self.home.join(LAST_BOARD);
+            let temporary = self.home.join(format!("{LAST_BOARD}.tmp"));
+            if tokio::fs::write(&temporary, saved).await.is_ok() {
+                let _ = tokio::fs::rename(&temporary, &path).await;
+            }
+        }
+    }
+    /// The last board seen, by this process or (same version only) by the previous one.
+    pub async fn last_board(&self) -> Option<Value> {
+        if let Some(board) = self.last_board.lock().await.clone() {
+            return Some(board);
+        }
+        let bytes = tokio::fs::read(self.home.join(LAST_BOARD)).await.ok()?;
+        let mut saved: Value = serde_json::from_slice(&bytes).ok()?;
+        (saved["version"] == env!("CARGO_PKG_VERSION")).then(|| saved["board"].take())
+    }
+    /// Start waking the runtime while the panel's WebView is still being created.
+    #[cfg(windows)]
+    pub fn warm_up(self: &Arc<Self>) {
+        let runtime = Arc::clone(self);
+        tauri::async_runtime::spawn(async move {
+            let _ = runtime
+                .request(Request {
+                    method: "GET".into(),
+                    path: "/board".into(),
+                    body: None,
+                    idempotency_key: None,
+                })
+                .await;
+        });
+    }
+    #[cfg(windows)]
+    pub async fn consume_toast(&self, ticket: String) -> Result<(), &'static str> {
+        let _guard = self.bootstrap.lock().await;
+        let result = self
+            .send(Request {
+                method: "POST".into(),
+                path: "/toast-actions".into(),
+                body: Some(json!({ "ticket": ticket })),
+                idempotency_key: None,
+            })
+            .await
+            .map_err(|_| "The reminder service is unavailable")?;
+        match result["status"].as_u64() {
+            Some(200) if result["body"]["ok"] == true => Ok(()),
+            Some(409) => Err("The reminder action has expired"),
+            _ => Err("The reminder action failed"),
+        }
+    }
+    async fn send(&self, input: Request) -> Result<Value, String> {
+        if !["GET", "POST", "PUT", "PATCH", "DELETE"].contains(&input.method.as_str()) {
             return Err("Unsupported API method".into());
         }
         let connection = self.connection().await?;
@@ -180,14 +430,21 @@ impl Runtime {
                 ),
             )
             .bearer_auth(connection.token)
-            .timeout(Duration::from_secs(15));
+            // Leaving a sync or removing a computer waits for somebody else's server.
+            .timeout(Duration::from_secs(if input.path.starts_with("/sync/") { 90 } else { 15 }));
         if let Some(body) = input.body {
             request = request.json(&body);
         }
         if let Some(key) = input.idempotency_key {
             request = request.header("Idempotency-Key", key);
         }
-        let response = request.send().await.map_err(|e| e.to_string())?;
+        let response = request.send().await;
+        if response.is_ok() {
+            self.wake_failed.store(false, Ordering::SeqCst);
+        } else if connection.windows_sleeping {
+            self.wake_failed.store(true, Ordering::SeqCst);
+        }
+        let response = response.map_err(|e| e.to_string())?;
         let status = response.status().as_u16();
         let body: Value = response.json().await.map_err(|e| e.to_string())?;
         Ok(json!({ "status": status, "body": body }))
@@ -202,36 +459,70 @@ impl Runtime {
         self.status.read().await.clone()
     }
     async fn publish(&self, app: &AppHandle, status: Status) {
-        *self.status.write().await = status.clone();
+        {
+            let mut previous = self.status.write().await;
+            if previous.online == status.online
+                && previous.message == status.message
+                && previous.generation == status.generation
+            {
+                return;
+            }
+            *previous = status.clone();
+        }
+        self.board.invalidate();
+        #[cfg(windows)]
+        if let Some(desktop) = app.try_state::<crate::Desktop>() {
+            desktop.resident.tray_refresh.notify_one();
+        }
         let _ = app.emit("runtime:state", &status);
     }
     async fn stream(&self, app: AppHandle) {
         let mut identity: Option<Connection> = None;
         let mut last_seq = 0_i64;
+        let mut offline_since = None;
+        let mut retry_wait = RETRY_FIRST;
         loop {
             let connection = match self.connection().await {
                 Ok(value) => value,
                 Err(message) => {
+                    let message = self.offline_reason(message).await;
                     self.publish(
                         &app,
                         Status {
-                            message: Some(
-                                self.bootstrap_error.read().await.clone().unwrap_or(message),
-                            ),
+                            message: Some(message),
                             ..Status::default()
                         },
                     )
                     .await;
+                    self.retry_if_due(&app, &mut offline_since, &mut retry_wait).await;
                     tokio::time::sleep(Duration::from_secs(1)).await;
                     continue;
                 }
             };
+            #[cfg(windows)]
+            if sleeping_host(&connection) && self.status.read().await.online {
+                if !self.wake_failed.load(Ordering::SeqCst) {
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                    continue;
+                }
+                let message = self
+                    .offline_reason("Runtime did not wake up".into())
+                    .await;
+                self.publish(
+                    &app,
+                    Status {
+                        message: Some(message),
+                        ..Status::default()
+                    },
+                )
+                .await;
+            }
             if identity.as_ref() != Some(&connection) {
                 last_seq = 0;
                 identity = Some(connection.clone());
             }
             let generation = format!("{}:{}", connection.pid, connection.started_at);
-            let response = self
+            let request = self
                 .client
                 .get(format!(
                     "{}/v1/events",
@@ -239,12 +530,24 @@ impl Runtime {
                 ))
                 .bearer_auth(&connection.token)
                 .header("Accept", "text/event-stream")
-                .header("Last-Event-ID", last_seq)
-                .send()
-                .await;
-            if let Ok(response) = response {
+                .header("Last-Event-ID", last_seq);
+            #[cfg(windows)]
+            let request = request.header("X-TodoCue-Desktop", "1");
+            let response = tokio::time::timeout(STREAM_ANSWER, request.send()).await;
+            if let Ok(Ok(response)) = response {
                 if response.status().is_success() {
+                    self.wake_failed.store(false, Ordering::SeqCst);
+                    #[cfg(windows)]
+                    if self
+                        .connection()
+                        .await
+                        .is_ok_and(|current| current != connection)
+                    {
+                        continue;
+                    }
                     *self.bootstrap_error.write().await = None;
+                    offline_since = None;
+                    retry_wait = RETRY_FIRST;
                     self.publish(
                         &app,
                         Status {
@@ -256,6 +559,13 @@ impl Runtime {
                     .await;
                     let mut stream = response.bytes_stream();
                     let mut parser = SseParser::default();
+                    let mut verify = tokio::time::interval(Duration::from_secs(if cfg!(windows) {
+                        30
+                    } else {
+                        1
+                    }));
+                    verify.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                    verify.tick().await;
                     loop {
                         tokio::select! {
                             bytes = stream.next() => match bytes {
@@ -265,79 +575,86 @@ impl Runtime {
                                             if seq > 0 && seq <= last_seq { continue; }
                                             if seq > 0 { last_seq = seq; }
                                         }
+                                        self.board.invalidate();
                                         let _ = app.emit("runtime:event", event);
+                                        #[cfg(windows)]
+                                        if let Some(desktop) = app.try_state::<crate::Desktop>() {
+                                            desktop.resident.tray_refresh.notify_one();
+                                        }
                                     }
                                 },
                                 _ => break,
                             },
-                            _ = tokio::time::sleep(Duration::from_secs(1)) => {
+                            _ = verify.tick() => {
                                 if self.connection().await.ok().as_ref() != Some(&connection) { break; }
                             }
                         }
                     }
                 }
             }
+            #[cfg(windows)]
+            if self.connection().await.is_ok_and(|current| {
+                current != connection
+                    || (sleeping_host(&current) && !self.wake_failed.load(Ordering::SeqCst))
+            }) {
+                continue;
+            }
+            let message = self.offline_reason("Runtime disconnected".into()).await;
             self.publish(
                 &app,
                 Status {
                     online: false,
-                    message: Some(
-                        self.bootstrap_error
-                            .read()
-                            .await
-                            .clone()
-                            .unwrap_or_else(|| "Runtime disconnected".into()),
-                    ),
+                    message: Some(message),
                     generation: Some(generation),
                 },
             )
             .await;
+            self.retry_if_due(&app, &mut offline_since, &mut retry_wait).await;
             tokio::time::sleep(Duration::from_secs(1)).await;
         }
     }
 }
 
+/// Windows: the background runtime is a program of its own; see `crates/todocue-service`.
+#[cfg(windows)]
+fn set_up(resources: &std::path::Path, home: &std::path::Path) -> Result<(), String> {
+    // Tauri's resource_dir is canonical (\\?\C:\...), which a scheduled task does not accept.
+    todocue_service::Install::new(dunce::simplified(resources), home).bootstrap().map(|_| ())
+}
+/// macOS: the packaged Node runtime sets itself up.
+#[cfg(not(windows))]
+fn set_up(resources: &std::path::Path, home: &std::path::Path) -> Result<(), String> {
+    let runtime = resources.join("runtime");
+    let node = runtime.join("bin/node");
+    if !node.is_file() {
+        return Err(format!(
+            "Packaged runtime missing: {}. Reinstall TodoCue.",
+            node.display()
+        ));
+    }
+    let mut command = std::process::Command::new(&node);
+    command
+        .arg(runtime.join("packages/cli/dist/index.js"))
+        .arg("--home")
+        .arg(home)
+        .arg("--json")
+        .arg("bootstrap")
+        // Explorer's working directory can be a protected system directory.
+        .current_dir(&runtime);
+    let output = command.output().map_err(|error| error.to_string())?;
+    if output.status.success() {
+        return Ok(());
+    }
+    Err(format!(
+        "Runtime setup failed ({}): {}{}",
+        output.status,
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    ))
+}
+
 fn bootstrap_runtime(resources: &std::path::Path, home: &std::path::Path) -> Result<(), String> {
-    // Tauri's resource_dir is canonicalized (\\?\C:\... on Windows).
-    // Node 26 rejects a verbatim main-module path with EISDIR while resolving C:.
-    let runtime = dunce::simplified(resources).join("runtime");
-    let node = runtime.join(if cfg!(windows) {
-        "bin/node.exe"
-    } else {
-        "bin/node"
-    });
-    let result = (|| {
-        if !node.is_file() {
-            return Err(format!(
-                "Packaged runtime missing: {}. Reinstall TodoCue.",
-                node.display()
-            ));
-        }
-        let mut command = std::process::Command::new(&node);
-        command
-            .arg(runtime.join("packages/cli/dist/index.js"))
-            .arg("--home")
-            .arg(home)
-            .arg("--json")
-            .arg("bootstrap")
-            // Explorer's working directory can be a protected system directory.
-            .current_dir(&runtime);
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            command.creation_flags(0x08000000);
-        }
-        let output = command.output().map_err(|error| error.to_string())?;
-        if output.status.success() {
-            return Ok(());
-        }
-        Err(format!(
-            "Runtime setup failed ({}): {}{}",
-            output.status,
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        ))
-    })();
+    let result = set_up(resources, home);
     let logs = home.join("logs");
     if std::fs::create_dir_all(&logs).is_ok() {
         let message = result
@@ -396,46 +713,11 @@ mod tests {
     use super::*;
     #[cfg(windows)]
     #[test]
-    fn node_bootstraps_from_tauris_verbatim_resource_path() {
-        let root = std::env::temp_dir().join(format!(
-            "todocue-node-资源 with spaces-{}",
-            std::process::id()
-        ));
-        let resources = root.join("app");
-        let runtime = resources.join("runtime");
-        std::fs::create_dir_all(runtime.join("bin")).unwrap();
-        std::fs::create_dir_all(runtime.join("packages/cli/dist")).unwrap();
-        let node = std::process::Command::new("node")
-            .args(["-p", "process.execPath"])
-            .output()
-            .expect("Node 24+ is required");
-        assert!(node.status.success());
-        std::fs::copy(
-            String::from_utf8(node.stdout).unwrap().trim(),
-            runtime.join("bin/node.exe"),
-        )
-        .unwrap();
-        std::fs::write(
-            runtime.join("packages/cli/dist/index.js"),
-            r#"
-            const assert = require('node:assert/strict');
-            assert.equal(process.argv[2], '--home');
-            assert.equal(process.argv[4], '--json');
-            assert.equal(process.argv[5], 'bootstrap');
-            assert.equal(require('node:path').basename(process.cwd()), 'runtime');
-            console.log(JSON.stringify({ running: true }));
-        "#,
-        )
-        .unwrap();
-        let canonical = std::fs::canonicalize(&resources).unwrap();
-        assert!(canonical.to_string_lossy().starts_with(r"\\?\"));
-        let home = root.join("data home");
-        bootstrap_runtime(&canonical, &home).unwrap();
-        assert_eq!(
-            std::fs::read_to_string(home.join("logs/desktop-bootstrap.log")).unwrap(),
-            "Runtime setup succeeded"
-        );
-        std::fs::remove_dir_all(root).unwrap();
+    fn the_service_gets_plain_paths_from_tauris_verbatim_ones() {
+        let app = std::env::temp_dir().canonicalize().unwrap();
+        assert!(app.to_string_lossy().starts_with(r"\\?\"));
+        let install = todocue_service::Install::new(dunce::simplified(&app), &app);
+        assert!(!install.app.to_string_lossy().starts_with(r"\\?\"));
     }
     #[test]
     fn missing_packaged_runtime_is_reported_and_logged_instead_of_silently_skipped() {
@@ -450,6 +732,7 @@ mod tests {
         );
         std::fs::remove_dir_all(root).unwrap();
     }
+    #[cfg(not(windows))]
     #[test]
     fn failed_setup_preserves_the_process_error_in_the_diagnostic_log() {
         let root =
@@ -457,11 +740,7 @@ mod tests {
         let runtime = root.join("app/runtime");
         std::fs::create_dir_all(runtime.join("bin")).unwrap();
         // A test executable rejects the CLI flags, exercising the real subprocess failure path.
-        let node = runtime.join(if cfg!(windows) {
-            "bin/node.exe"
-        } else {
-            "bin/node"
-        });
+        let node = runtime.join("bin/node");
         std::fs::copy(std::env::current_exe().unwrap(), node).unwrap();
         let home = root.join("data");
         let message = bootstrap_runtime(&root.join("app"), &home).unwrap_err();
@@ -472,6 +751,100 @@ mod tests {
         );
         std::fs::remove_dir_all(root).unwrap();
     }
+    #[test]
+    fn a_recent_start_failure_explains_the_offline_state_and_an_old_one_does_not() {
+        let home = std::env::temp_dir().join(format!("todocue-startup-{}", std::process::id()));
+        std::fs::create_dir_all(home.join("logs")).unwrap();
+        assert_eq!(startup_error(&home, std::time::SystemTime::now()), None);
+        std::fs::write(
+            home.join("logs/startup-error.json"),
+            r#"{"at":"2026-12-15T10:00:00.000Z","code":"SQLITE_BUSY","message":"database is locked"}"#,
+        )
+        .unwrap();
+        let now = std::time::SystemTime::now();
+        assert_eq!(
+            startup_error(&home, now).as_deref(),
+            Some("Runtime failed to start [SQLITE_BUSY]: database is locked")
+        );
+        assert_eq!(startup_error(&home, now + Duration::from_secs(16 * 60)), None);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[tokio::test]
+    async fn the_last_board_survives_a_restart_of_the_app_but_not_an_upgrade() {
+        let home = std::env::temp_dir().join(format!("todocue-board-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        let runtime = Runtime::new(home.clone());
+        assert_eq!(runtime.last_board().await, None);
+        let board = json!({ "ordering": { "revision": 4 }, "context": { "today": "2026-12-23" } });
+        runtime.remember_board(&board).await;
+        assert_eq!(Runtime::new(home.clone()).last_board().await, Some(board.clone()));
+        std::fs::write(
+            home.join(LAST_BOARD),
+            json!({ "version": "0.0.1", "board": board }).to_string(),
+        )
+        .unwrap();
+        assert_eq!(Runtime::new(home.clone()).last_board().await, None);
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_failed_request_to_a_sleeping_runtime_is_recorded_with_its_cause() {
+        let home = std::env::temp_dir().join(format!("todocue-wake-{}", std::process::id()));
+        std::fs::create_dir_all(home.join("logs")).unwrap();
+        // A port that was free a moment ago: nothing answers.
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        std::fs::write(
+            home.join("connection.json"),
+            json!({ "baseUrl": format!("http://127.0.0.1:{port}"), "token": "t".repeat(32), "pid": 1,
+                "startedAt": "now", "windowsSleeping": true })
+            .to_string(),
+        )
+        .unwrap();
+        std::fs::write(
+            home.join("logs/startup-error.json"),
+            r#"{"code":"SQLITE_BUSY","message":"database is locked"}"#,
+        )
+        .unwrap();
+        let runtime = Runtime::new(home.clone());
+        let error = runtime
+            .request(Request {
+                method: "GET".into(),
+                path: "/board".into(),
+                body: None,
+                idempotency_key: None,
+            })
+            .await
+            .unwrap_err();
+        assert!(error.contains("SQLITE_BUSY"), "{error}");
+        assert!(runtime.wake_failed.load(Ordering::SeqCst));
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn launch_skips_setup_only_for_this_install_with_its_runtime_running() {
+        let root = std::env::temp_dir().join(format!("todocue-launch-{}", std::process::id()));
+        let (resources, home) = (root.join("app"), root.join("home"));
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(home.join("windows-runtime.json"), "{}").unwrap();
+        let stamp = |text: String| std::fs::write(home.join(SETUP_STAMP), text).unwrap();
+        assert!(!launch_set_up(&resources, &home, || true), "never set up");
+        stamp(setup_stamp(&root.join("other")));
+        assert!(!launch_set_up(&resources, &home, || true), "another install");
+        stamp(setup_stamp(&resources).replace("native", "node"));
+        assert!(!launch_set_up(&resources, &home, || true), "set up for the Node runtime");
+        stamp(setup_stamp(&resources));
+        assert!(launch_set_up(&resources, &home, || true));
+        assert!(!launch_set_up(&resources, &home, || false), "not running");
+        std::fs::create_dir_all(resources.join("runtime/bin")).unwrap();
+        std::fs::write(resources.join("runtime/bin/node.exe"), "").unwrap();
+        assert!(!launch_set_up(&resources, &home, || true), "the old runtime is still there");
+        std::fs::remove_dir_all(resources.join("runtime")).unwrap();
+        std::fs::remove_file(home.join("windows-runtime.json")).unwrap();
+        assert!(!launch_set_up(&resources, &home, || true), "service removed");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn rejects_remote_and_credentialed_urls() {
         for base_url in [
@@ -484,6 +857,7 @@ mod tests {
                 base_url: base_url.into(),
                 token: "a".repeat(32),
                 pid: 1,
+                windows_sleeping: false,
                 started_at: "now".into()
             })
             .is_err());

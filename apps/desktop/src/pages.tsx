@@ -4,35 +4,40 @@ import {
   useState,
   useRef,
   useLayoutEffect,
+  useMemo,
   forwardRef,
   type ReactNode,
   type Dispatch,
   type SetStateAction,
 } from "react";
 import { AnimatePresence, motion, useIsPresent } from "motion/react";
-import type {
-  Task,
-  Series,
-  PeriodicReminder,
-  CreatePeriodicReminderInput,
+import {
+  holidayMark,
+  type Task,
+  type Series,
+  type PeriodicReminder,
+  type CreatePeriodicReminderInput,
 } from "@todocue/shared";
 import { client } from "./bridge.js";
 import { Icon } from "./icons.js";
 import { TaskRow } from "./components.js";
+import { DayDragCard, useDayDrag } from "./calendarDrag.js";
+import { durationLabel } from "./timeline.js";
 import { menuTriggers, type MenuAnchor } from "./ContextMenu.js";
 import {
   dayLabel,
   dateOf,
   ghostDates,
   planDate,
-  reschedule,
-  landsAfterDeadline,
+  rescheduleUndo,
+  type RescheduleMode,
   shiftDate,
   calendarFirstWeekday,
   calendarDays,
   weekdayLabels,
   calendarTitle,
-  calendarBucket,
+  calendarIndex,
+  dayFill,
   stepCalendar,
   taskOverdue,
 } from "./dates.js";
@@ -40,7 +45,9 @@ import { motionTokens, spring } from "./tokens.js";
 import { pageDirection } from "./motionKit.js";
 import { LatestRequest } from "./model.js";
 import { failureOf } from "./errors.js";
-import { isSubmitChord } from "./platform.js";
+import { isSubmitChord, platform } from "./platform.js";
+import { newPeriodicDraft, type PeriodicDraft } from "./periodicDraft.js";
+export { newPeriodicDraft, type PeriodicDraft } from "./periodicDraft.js";
 import type { NotifyInput } from "./toast.js";
 import { EmptyState } from "./states.js";
 import {
@@ -93,15 +100,13 @@ export function CalendarPage({
   onError,
   today,
   onQuickDate,
-  onNotify,
-  onConflict,
+  onMoveDay,
   state,
   setState,
   activeTasks,
 }: PageProps & {
-  onNotify: (input: NotifyInput) => void;
-  /** A move was refused because the task changed elsewhere: the host reloads its board. */
-  onConflict?: () => void;
+  /** Dropped on another day: written at once, with the way back in the toast. */
+  onMoveDay: (task: Task, day: string) => Promise<unknown>;
   today: string;
   activeTasks: Task[];
   state: CalendarState;
@@ -110,6 +115,7 @@ export function CalendarPage({
 }) {
   const { span, anchor, selected, collapsed } = state;
   const reduced = useReducedMotion();
+  const windows = platform === "windows";
   const previousAnchor = useRef(anchor);
   const direction = pageDirection(previousAnchor.current, anchor);
   useEffect(() => { previousAnchor.current = anchor; }, [anchor]);
@@ -156,31 +162,22 @@ export function CalendarPage({
   const [series, setSeries] = useState<Series[]>([]);
   const [loading, setLoading] = useState(false);
   const [historyExpanded, setHistoryExpanded] = useState<Record<string, boolean>>({});
-  const [confirm, setConfirm] = useState<{ task: Task; date: string } | null>(
-    null,
-  );
-  // The task being dragged and the day it hovers: the landing day is outlined while it is a real change.
-  const [dragging, setDragging] = useState<{ id: string; from: string | null } | null>(null);
-  const [over, setOver] = useState<string | null>(null);
-  const landing = (day: string) => !!dragging && over === day && dragging.from !== day;
-  const dropProps = (day: string) => ({
-    onDragOver: (event: import("react").DragEvent) => {
-      if (!online) return;
-      event.preventDefault();
-      if (over !== day) setOver(day);
-    },
-    onDragLeave: (event: import("react").DragEvent) => {
-      if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOver((current) => (current === day ? null : current));
-    },
-    onDrop: (event: import("react").DragEvent) => {
-      event.preventDefault();
-      const id = event.dataTransfer.getData("application/x-todocue-task");
-      const task = visible.find((task) => task.id === id);
-      setOver(null);
-      setDragging(null);
-      if (task) void move(task, day);
+  // Shown on its new day from the moment it is dropped, not only once the runtime has answered.
+  const [moved, setMoved] = useState<{ id: string; day: string } | null>(null);
+  const { drag, card, begin } = useDayDrag({
+    enabled: online,
+    today,
+    reduced: !!reduced,
+    onTurn: (direction) => page(direction),
+    onDrop: (task, day) => {
+      setMoved({ id: task.id, day });
+      void onMoveDay(task, day).finally(() => {
+        setMoved((current) => (current?.id === task.id && current.day === day ? null : current));
+        setRevision((value) => value + 1);
+      });
     },
   });
+  const landing = (day: string) => drag?.over === day;
   const zh = language !== "en";
   const firstDay = calendarFirstWeekday(language, globalThis.navigator.language);
   const days = calendarDays(span, anchor, firstDay);
@@ -193,7 +190,7 @@ export function CalendarPage({
     ? calendarDays("week", selected, firstDay)
     : days;
   const cellHeight = Math.min(
-    34,
+    windows ? 44 : 34,
     Math.max(28, (available - 120) / (shownCollapsed ? 1 : rowCount)),
   );
   const [revision, setRevision] = useState(0);
@@ -226,77 +223,45 @@ export function CalendarPage({
       stopped = true;
     };
   }, [from, to, revision, online, eventRevision]);
-  const openIds = new Set(activeTasks.map((task) => task.id));
-  const visible = [
-    ...activeTasks,
-    ...tasks.filter((task) => !openIds.has(task.id)),
-  ];
-  const existing = new Set(
-    visible
-      .filter((task) => task.seriesId)
-      .map((task) => `${task.seriesId}:${task.occurrenceDate}`),
-  );
-  const ghosts = series.flatMap((rule) =>
-    ghostDates(rule, from, to, existing).map((date) => ({
-      date,
-      title: rule.title,
-      time: rule.scheduledTime,
-      project: rule.project,
-    })),
-  );
-  const planned = (day: string) =>
-    calendarBucket(visible, day).planned;
-  const history = (day: string) => calendarBucket(visible, day).history;
-  const deadlines = (day: string) =>
-    calendarBucket(visible, day).deadlines;
+  const { byDay, ghosts } = useMemo(() => {
+    const openIds = new Set(activeTasks.map((task) => task.id));
+    const visible = [...activeTasks, ...tasks.filter((task) => !openIds.has(task.id))].map((task) =>
+      task.id === moved?.id ? { ...task, scheduledDate: moved.day, scheduledAt: null } : task);
+    const existing = new Set(visible.filter((task) => task.seriesId).map((task) => `${task.seriesId}:${task.occurrenceDate}`));
+    const ghosts = new Map<string, { title: string; time: string | null; project: string | null }[]>();
+    for (const rule of series) for (const date of ghostDates(rule, from, to, existing)) {
+      const list = ghosts.get(date) ?? [];
+      list.push({ title: rule.title, time: rule.scheduledTime, project: rule.project });
+      ghosts.set(date, list);
+    }
+    return { byDay: calendarIndex(visible), ghosts };
+  }, [activeTasks, tasks, series, moved, from, to]);
+  const planned = (day: string) => byDay.get(day)?.planned ?? [];
+  const history = (day: string) => byDay.get(day)?.history ?? [];
+  const deadlines = (day: string) => byDay.get(day)?.deadlines ?? [];
+  const toCome = (day: string) => ghosts.get(day) ?? [];
   const bucket = (day: string) => [...planned(day), ...deadlines(day)];
-  const showsHistory = (day: string) => historyExpanded[day] ?? (bucket(day).length === 0 && !ghosts.some(ghost => ghost.date === day));
+  const showsHistory = (day: string) => historyExpanded[day] ?? (bucket(day).length === 0 && !toCome(day).length);
   const marks = (day: string) => [
     ...deadlines(day).map(task => ({ key: `due:${task.id}`, kind: "deadline" })),
     ...planned(day).map(task => ({ key: task.id, kind: "todo" })),
     ...history(day).map(task => ({ key: task.id, kind: "done" })),
-    ...ghosts.filter(ghost => ghost.date === day).map((_, index) => ({ key: `ghost:${index}`, kind: "ghost" })),
+    ...toCome(day).map((_, index) => ({ key: `ghost:${index}`, kind: "ghost" })),
   ];
+  /** What a day asks for, beside its name: how many, and how long when the tasks say. */
+  const asks = (day: string) => {
+    const minutes = planned(day).reduce((sum, task) => sum + (task.estimateMinutes ?? 0), 0);
+    return [planned(day).length || "", minutes ? durationLabel(minutes, language) : ""].filter(Boolean).join(" · ");
+  };
   function page(direction: number) {
     const next = stepCalendar(state, direction, firstDay);
     setState(current => ({ ...current, ...next }));
     onQuickDate(next.selected);
   }
-  async function move(task: Task, date: string, allow = false) {
-    if (!online) return;
-    if (landsAfterDeadline(task, date) && !allow) {
-      setConfirm({ task, date });
-      return;
-    }
-    try {
-      const { task: moved } = await client.updateTask(task.id, reschedule(task, date));
-      setRevision((value) => value + 1);
-      setConfirm(null);
-      onNotify({
-        message: zh
-          ? `已改期至 ${dayLabel(date, language, today)}，截止与提醒保持原值`
-          : `Moved to ${dayLabel(date, language, today)}; deadline and reminder unchanged`,
-        undo: {
-          kind: "reschedule",
-          taskId: task.id,
-          scheduledDate: task.scheduledDate,
-          scheduledAt: task.scheduledAt,
-          timezone: task.timezone,
-          expectedVersion: moved.version,
-        },
-      });
-    } catch (error) {
-      setConfirm(null);
-      const failure = failureOf(error, language);
-      onError(failure.message);
-      if (failure.reload) {
-        setRevision((value) => value + 1);
-        onConflict?.();
-      }
-    }
-  }
   return (
-    <div className="calendar-page" ref={pageElement}>
+    <div className={`calendar-page ${drag ? "is-carrying" : ""}`} ref={pageElement}>
+      {drag && <DayDragCard drag={drag} card={card}
+        label={drag.over ? dayLabel(drag.over, language, today) : zh ? "拖到想做的那天" : "Drop it on a day"} />}
       <motion.section className="tile frost calendar-grid" layout={!reduced} transition={reduced ? { duration: 0.12 } : motionTokens.snap}>
         <div className="calendar-nav" ref={navigator}>
           <div className="segment" role="group" aria-label={zh ? "日历视图切换" : "Calendar view"}>
@@ -324,6 +289,7 @@ export function CalendarPage({
           </button>}
           <button
             className="icon-button"
+            data-turn="-1"
             onClick={() => page(-1)}
             aria-label={zh ? (span === "month" ? "上个月" : "上一周") : (span === "month" ? "Previous month" : "Previous week")}
           >
@@ -337,6 +303,7 @@ export function CalendarPage({
           </button>
           <button
             className="icon-button"
+            data-turn="1"
             onClick={() => page(1)}
             aria-label={zh ? (span === "month" ? "下个月" : "下一周") : (span === "month" ? "Next month" : "Next week")}
           >
@@ -358,21 +325,22 @@ export function CalendarPage({
                 <button
                   style={{ height: cellHeight }}
                   key={day}
-                  className={`${selected === day ? "selected" : ""} ${day.slice(0, 7) !== anchor.slice(0, 7) ? "other-month" : ""} ${day === today ? "is-today" : ""} ${bucket(day).some(task => taskOverdue(task, today)) ? "has-overdue" : ""} ${landing(day) ? "drop-target" : ""}`}
+                  data-day={day}
+                  className={`${selected === day ? "selected" : ""} ${day.slice(0, 7) !== anchor.slice(0, 7) ? "other-month" : ""} ${day === today ? "is-today" : ""} ${bucket(day).some(task => taskOverdue(task, today)) ? "has-overdue" : ""} ${day < today ? "is-past" : ""} ${landing(day) ? "drop-target" : ""}`}
                   onClick={() => {
                     setSelected(day);
                     onQuickDate(day);
                   }}
-                  {...dropProps(day)}
                   aria-label={day}
                   aria-pressed={selected === day}
-                  aria-description={`${dayLabel(day, language, today)} · ${planned(day).length} ${zh ? "待办" : "planned"} · ${deadlines(day).length} ${zh ? "截止" : "due"} · ${history(day).length} ${zh ? "历史" : "completed"}`}
+                  aria-description={`${dayLabel(day, language, today)}${zh && holidayMark(day) ? holidayMark(day) === "off" ? " · 放假" : " · 调休上班" : ""} · ${planned(day).length} ${zh ? "待办" : "planned"} · ${deadlines(day).length} ${zh ? "截止" : "due"} · ${history(day).length} ${zh ? "历史" : "completed"}`}
                 >
                   <span className="calendar-date">
                     {selected === day && <motion.i className="calendar-selection" layoutId={reduced ? undefined : `calendar-selection:${from}`} transition={reduced ? { duration: 0.12 } : motionTokens.snap} />}
                     <span>{Number(day.slice(-2))}</span>
                   </span>
-                  <div className="day-dots">
+                  {zh && holidayMark(day) && <em className={`day-kind is-${holidayMark(day)}`} aria-hidden="true">{holidayMark(day) === "off" ? "休" : "班"}</em>}
+                  {windows ? <DayLoad open={planned(day).length + toCome(day).length} due={deadlines(day).length > 0} done={history(day).length > 0} /> : <div className="day-dots">
                     {marks(day)
                       .slice(0, 3)
                       .map((mark, index) => (
@@ -381,7 +349,7 @@ export function CalendarPage({
                           className={`${mark.kind} ${marks(day).length > 3 && index === 2 ? "overflow" : ""}`}
                         />
                       ))}
-                  </div>
+                  </div>}
                 </button>
               ))}
             </CalendarSwap>
@@ -402,14 +370,14 @@ export function CalendarPage({
               if ((event.target as Element).closest("button, input, a, summary")) return;
               setSelected(day); onQuickDate(day);
             }}
-            {...dropProps(day)}
+            data-day={day}
           >
             <h3 className={day === today ? "is-today" : ""}>
-              <button type="button" aria-pressed={day === selected} onClick={() => { setSelected(day); onQuickDate(day); }}>{dayLabel(day, language, today)}</button> {planned(day).length > 0 && <span>{planned(day).length}</span>}
+              <button type="button" aria-pressed={day === selected} onClick={() => { setSelected(day); onQuickDate(day); }}>{dayLabel(day, language, today)}</button> {asks(day) && <span>{asks(day)}</span>}
             </h3>
             {bucket(day).length === 0 &&
               history(day).length === 0 &&
-              !ghosts.some((ghost) => ghost.date === day) && (
+              !toCome(day).length && (
                 <p className="muted">
                   {!online
                     ? zh ? "离线，只显示待办" : "Offline. Showing open tasks only"
@@ -419,22 +387,13 @@ export function CalendarPage({
             {planned(day).map((task) => (
               <div
                 key={task.id}
-                draggable={online && task.status === "todo"}
-                onDragStart={(event) => {
-                  event.dataTransfer.setData(
-                    "application/x-todocue-task",
-                    task.id,
-                  );
-                  setDragging({ id: task.id, from: planDate(task) });
-                }}
-                onDragEnd={() => {
-                  setDragging(null);
-                  setOver(null);
-                }}
+                className={`day-task ${drag?.task.id === task.id ? "is-carried" : ""}`}
+                onPointerDown={(event) => begin(task, planDate(task), event)}
               >
                 <TaskRow
                   task={task}
                   today={today}
+                  day={day}
                   disabled={!online || !["todo", "done"].includes(task.status)}
                   onOpen={onOpen}
                   onMenu={onMenu}
@@ -465,9 +424,7 @@ export function CalendarPage({
                 ))}
               </>
             )}
-            {ghosts
-              .filter((ghost) => ghost.date === day)
-              .map((ghost, i) => (
+            {toCome(day).map((ghost, i) => (
                 <div key={i} className="ghost-row">
                   <Icon name="repeat" />
                   {ghost.title}
@@ -484,7 +441,7 @@ export function CalendarPage({
                 <Icon name="chevron" size={10} style={{ transform: showsHistory(day) ? "rotate(90deg)" : undefined }} />
                 {zh ? "已完成" : "Completed"} <span>{history(day).length}</span>
               </button>
-              {showsHistory(day) && history(day).map(task => <TaskRow key={task.id} task={task} today={today}
+              {showsHistory(day) && history(day).map(task => <TaskRow key={task.id} task={task} today={today} day={day}
                 disabled={!online || task.status !== "done"} onOpen={onOpen} onMenu={onMenu}
                 onComplete={async task => { const result = await onComplete(task); if (result !== false) setRevision(value => value + 1); return result; }} />)}
             </div>}
@@ -493,26 +450,15 @@ export function CalendarPage({
         </CalendarSwap>
         </AnimatePresence>
       </section>
-      {confirm && (
-        <div className="confirmation frost" role="alertdialog">
-          <h3>{zh ? "计划晚于截止时间" : "Plan is past the deadline"}</h3>
-          <p>
-            {zh
-              ? `将「${confirm.task.title}」改期到 ${dayLabel(confirm.date, language, today)}，会晚于原截止时间。截止日期和提醒时间将保持原值。`
-              : `Moving “${confirm.task.title}” to ${dayLabel(confirm.date, language, today)} lands after its deadline. The deadline and reminder keep their values.`}
-          </p>
-          <button
-            className="pill"
-            disabled={!online}
-            onClick={() => void move(confirm.task, confirm.date, true)}
-          >
-            {zh ? "保留截止日期并改期" : "Reschedule"}
-          </button>
-          <button className="text-button" onClick={() => setConfirm(null)}>
-            {zh ? "取消" : "Cancel"}
-          </button>
-        </div>
-      )}
+    </div>
+  );
+}
+/** How full a day is, as the length of one line: a month of these reads like a skyline. */
+function DayLoad({ open, due, done }: { open: number; due: boolean; done: boolean }) {
+  return (
+    <div className="day-load" aria-hidden="true">
+      {open > 0 ? <i data-fill={dayFill(open)} /> : done && !due && <i className="is-done" />}
+      {due && <i className="is-due" />}
     </div>
   );
 }
@@ -893,34 +839,6 @@ export function PeriodicPage({
   );
 }
 
-export interface PeriodicDraft {
-  sessionId: string;
-  key: string;
-  original?: PeriodicReminder;
-  config: CreatePeriodicReminderInput;
-}
-export function newPeriodicDraft(
-  rule?: PeriodicReminder,
-  language = "zh-CN",
-): PeriodicDraft {
-  return {
-    sessionId: crypto.randomUUID(),
-    key: crypto.randomUUID(),
-    original: rule,
-    config: {
-      title:
-        rule?.title ?? (language !== "en" ? "起来活动一下" : "Time to move"),
-      intervalMinutes: rule?.intervalMinutes ?? 30,
-      weekdays: rule?.weekdays ?? [1, 2, 3, 4, 5, 6, 7],
-      windows: rule?.windows ?? [{ start: "09:00", end: "18:00" }],
-      mode: rule?.mode ?? "after_completion",
-      followUpMinutes: rule?.followUpMinutes ?? 10,
-      enabled: rule?.enabled ?? true,
-      timezone:
-        rule?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
-    },
-  };
-}
 export function PeriodicForm({
   initial,
   language,
@@ -1160,11 +1078,11 @@ export function PeriodicForm({
               <p className="settings-hint">
                 {(config.followUpMinutes ?? 10) > 0
                   ? zh
-                    ? "最多再提醒 3 次，之后提醒会留在刘海上等你；你离开电脑几分钟，也算休息过。"
-                    : "Up to 3 more times, then it waits on the notch. A few minutes away from the computer counts as a break."
+                    ? platform === "windows" ? "最多再提醒 3 次，之后留在浮条上等你；你离开电脑几分钟，也算休息过。" : "最多再提醒 3 次，之后提醒会留在刘海上等你；你离开电脑几分钟，也算休息过。"
+                    : `Up to 3 more times, then it waits on the ${platform === "windows" ? "edge bar" : "notch"}. A few minutes away from the computer counts as a break.`
                   : zh
-                    ? "不会再次弹出，提醒会留在刘海上等你；你离开电脑几分钟，也算休息过。"
-                    : "It won’t pop up again; it waits on the notch. A few minutes away from the computer counts as a break."}
+                    ? platform === "windows" ? "不会再次弹出，提醒留在浮条上等你；你离开电脑几分钟，也算休息过。" : "不会再次弹出，提醒会留在刘海上等你；你离开电脑几分钟，也算休息过。"
+                    : `It won’t pop up again; it waits on the ${platform === "windows" ? "edge bar" : "notch"}. A few minutes away from the computer counts as a break.`}
               </p>
             </>
           )}

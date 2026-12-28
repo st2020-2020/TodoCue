@@ -1,10 +1,21 @@
 import { useLayoutEffect, type RefObject } from "react";
 
+/** The browser can size the field by itself (Chromium 123, so every WebView2); measuring it here lays
+ *  the page out three times, which held up the opening of the form. */
+const sizesItself = typeof CSS !== "undefined" && CSS.supports?.("field-sizing", "content");
+
 /** Match SwiftUI's expanding text fields, with a bounded number of visible lines. */
 export function useTextAreaSize(ref: RefObject<HTMLTextAreaElement | null>, value: string, minRows = 2, maxRows = 6) {
   useLayoutEffect(() => {
     const input = ref.current;
     if (!input) return;
+    if (sizesItself) {
+      // `lh` is the field's own line height; these fields have no padding.
+      input.style.setProperty("field-sizing", "content");
+      input.style.minHeight = `${minRows}lh`;
+      input.style.maxHeight = `${maxRows}lh`;
+      return;
+    }
     let active = true;
     const resize = () => {
       if (!active) return;

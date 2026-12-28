@@ -14,9 +14,12 @@ export type UndoAction =
       /** Only set when the move also pulled a deadline out of the way (“move to tomorrow”). */
       dueDate?: string | null;
       dueAt?: string | null;
+      reminderAt?: string | null;
       /** The version the reschedule produced, so a later edit conflicts instead of being reverted. */
       expectedVersion: number;
     };
+
+import type { Task } from "@todocue/shared";
 
 export type ToastKind = "info" | "error";
 
@@ -24,6 +27,8 @@ export interface NotifyInput {
   message: string;
   kind?: ToastKind;
   undo?: UndoAction;
+  /** This one keeps being put off: offer another way with it. */
+  rethink?: Task;
 }
 
 export interface Toast extends NotifyInput {

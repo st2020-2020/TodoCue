@@ -121,11 +121,15 @@ pub fn dock_layout(work: Frame, width: f64, height: f64, placement: &crate::notc
     use crate::notch_display::Placement;
     let x = match placement {
         Placement::Top => work.x + (work.width - width) / 2.0,
+        #[cfg(windows)]
+        Placement::Bottom => work.x + (work.width - width) / 2.0,
         Placement::Left => work.x,
         Placement::Right => work.x + work.width - width,
     };
     let y = match placement {
         Placement::Top => work.y,
+        #[cfg(windows)]
+        Placement::Bottom => work.y + work.height - height,
         _ => (work.y + work.height * 0.35).min(work.y + work.height - height),
     };
     (x.max(work.x).round() as i32, y.max(work.y).round() as i32)
@@ -549,6 +553,51 @@ mod tests {
         let screen = frame(-3840.0, 0.0, 3840.0, 2560.0);
         assert_eq!(menu_bar_layout(screen, -100.0, 1120.0), (-1120, 0));
         assert_eq!(menu_bar_layout(screen, -3800.0, 1120.0), (-3840, 0));
+    }
+    /// Screens left of, above and below the primary one, each with its own scaling and with the
+    /// taskbar on any side: the bar and its opened card stay on the part that is free.
+    #[test]
+    fn the_bar_stays_on_the_free_part_of_every_screen() {
+        use crate::notch_display::Placement;
+        let screens = [
+            (frame(0.0, 0.0, 1366.0, 768.0), 1.0),
+            (frame(0.0, 0.0, 2560.0, 1600.0), 2.0),
+            (frame(-1920.0, 0.0, 1920.0, 1080.0), 1.0),
+            (frame(-3840.0, -300.0, 3840.0, 2160.0), 1.5),
+            (frame(320.0, -1440.0, 2560.0, 1440.0), 1.25),
+            (frame(2560.0, 400.0, 1080.0, 1920.0), 1.75),
+        ];
+        let placements = [
+            Placement::Left,
+            Placement::Right,
+            Placement::Top,
+            #[cfg(windows)]
+            Placement::Bottom,
+        ];
+        for (screen, scale) in screens {
+            let bar = 48.0 * scale;
+            let free = [
+                screen,
+                frame(screen.x, screen.y, screen.width, screen.height - bar),
+                frame(screen.x, screen.y + bar, screen.width, screen.height - bar),
+                frame(screen.x + bar, screen.y, screen.width - bar, screen.height),
+                frame(screen.x, screen.y, screen.width - bar, screen.height),
+            ];
+            for work in free {
+                for placement in &placements {
+                    for (width, height) in [(208.0, 64.0), (88.0, 32.0), (460.0, 300.0), (560.0, 560.0)] {
+                        let (width, height) = (width * scale, height * scale);
+                        let (x, y) = dock_layout(work, width, height, placement);
+                        let (x, y) = (f64::from(x), f64::from(y));
+                        let inside = x >= work.x - 0.5
+                            && y >= work.y - 0.5
+                            && x + width <= work.x + work.width + 0.5
+                            && y + height <= work.y + work.height + 0.5;
+                        assert!(inside, "{placement:?} {width}x{height} at {x},{y} on {work:?} at {scale}");
+                    }
+                }
+            }
+        }
     }
     #[test]
     fn placement_keeps_the_menu_bar_and_taskbar_free() {

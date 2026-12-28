@@ -10,9 +10,11 @@ const packageFiles = directory => ['package.json', ...['cli', 'engine', 'server'
 const runtimeFile = 'packages/shared/src/index.ts';
 const stableVersion = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 const runtimeVersion = /export const RUNTIME_VERSION = "([^"]+)";/;
-const nativeFiles = directory => ['apps/desktop/src-tauri/tauri.conf.json', 'apps/desktop/src-tauri/Cargo.toml', 'apps/desktop/src-tauri/Cargo.lock'].filter(file => fs.existsSync(path.join(directory, file)));
-const cargoVersion = /(^\[package\]\r?\n(?:(?!^\[)[\s\S])*?^version = ")([^"]+)(")/m;
-const cargoLockVersion = /(\[\[package\]\]\r?\nname = "todocue-desktop"\r?\nversion = ")([^"]+)(")/;
+const nativeFiles = directory => ['apps/desktop/src-tauri/tauri.conf.json', 'apps/desktop/src-tauri/Cargo.toml', 'apps/desktop/src-tauri/Cargo.lock',
+  'crates/Cargo.toml', 'crates/Cargo.lock'].filter(file => fs.existsSync(path.join(directory, file)));
+const cargoVersion = /(^\[(?:workspace\.)?package\]\r?\n(?:(?!^\[)[\s\S])*?^version = ")([^"]+)(")/m;
+// Our own packages; `todocue-core-node` is for tests only and has no version.
+const cargoLockVersion = /(\[\[package\]\]\r?\nname = "todocue-(?:desktop|core|server|service|cli)"\r?\nversion = ")([^"]+)(")/g;
 const json = (directory, file) => JSON.parse(fs.readFileSync(path.join(directory, file), 'utf8'));
 const git = (directory, args) => execFileSync('git', args, { cwd: directory, encoding: 'utf8' }).trim();
 
@@ -61,8 +63,9 @@ export function checkVersions(directory = root) {
   assertVersion(fs.readFileSync(path.join(directory, runtimeFile), 'utf8').match(runtimeVersion)?.[1], runtimeFile);
   for (const file of nativeFiles(directory)) {
     const text = fs.readFileSync(path.join(directory, file), 'utf8');
-    const actual = file.endsWith('.json') ? JSON.parse(text).version : text.match(file.endsWith('.lock') ? cargoLockVersion : cargoVersion)?.[2];
-    assertVersion(actual, file);
+    const found = file.endsWith('.json') ? [JSON.parse(text).version]
+      : file.endsWith('.lock') ? [...text.matchAll(cargoLockVersion)].map(match => match[2]) : [text.match(cargoVersion)?.[2]];
+    for (const actual of found.length ? found : [undefined]) assertVersion(actual, file);
   }
   return version;
 }

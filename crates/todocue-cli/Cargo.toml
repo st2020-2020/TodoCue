@@ -1,0 +1,19 @@
+[package]
+name = "todocue-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "The todocue command and its MCP server"
+
+[[bin]]
+name = "todocue-cli"
+path = "src/main.rs"
+
+[dependencies]
+todocue-server = { path = "../todocue-server" }
+serde_json = { version = "1", features = ["preserve_order"] }
+base64 = "0.22"
+
+[target.'cfg(windows)'.dependencies]
+todocue-service = { path = "../todocue-service" }

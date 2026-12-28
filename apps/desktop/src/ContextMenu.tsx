@@ -22,10 +22,14 @@ import { Icon } from "./icons.js";
 import { isCompositionKey } from "./quickAdd.js";
 import { motionTokens } from "./tokens.js";
 import { useReducedMotion } from "./useReducedMotion.js";
+import { watchMenuBlur } from "./panelVisibility.js";
+import { platform } from "./platform.js";
 
 export interface MenuAnchor extends Point {
   /** A keyboard-opened menu focuses its first item; a pointer-opened one leaves focus alone. */
   source: "pointer" | "keyboard";
+  /** `x` is where the menu ends, not where it starts. */
+  alignRight?: boolean;
   /** Where focus returns when the menu is dismissed with Esc. */
   returnFocus?: HTMLElement | null;
 }
@@ -176,6 +180,11 @@ function ContextMenuSurface({ menu, onDismiss, onExtent }: {
       else if (event.key === "Home") { swallow(); setActive(edgeEnabled(items, "first")); }
       else if (event.key === "End") { swallow(); setActive(edgeEnabled(items, "last")); }
       else if ((event.key === "Enter" || event.key === " ") && index >= 0) { swallow(); select(index); }
+      else if (!event.metaKey && !event.ctrlKey && !event.altKey
+        && items.some(item => item.kind === "item" && item.accessKey?.toLowerCase() === event.key.toLowerCase())) {
+        swallow();
+        select(items.findIndex(item => item.kind === "item" && item.accessKey?.toLowerCase() === event.key.toLowerCase()));
+      }
       else if (event.key === "Tab" || event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
         if (event.key !== "Tab") swallow();
         dismiss.current(false);
@@ -195,13 +204,14 @@ function ContextMenuSurface({ menu, onDismiss, onExtent }: {
     window.addEventListener("pointerdown", press, true);
     document.addEventListener("scroll", scroll, true);
     window.addEventListener("resize", leave);
-    window.addEventListener("blur", leave);
+    // WebView2 can briefly blur its document between pointerdown and click.
+    const stopBlur = watchMenuBlur(window, () => document.hasFocus(), leave, platform);
     return () => {
       window.removeEventListener("keydown", key, true);
       window.removeEventListener("pointerdown", press, true);
       document.removeEventListener("scroll", scroll, true);
       window.removeEventListener("resize", leave);
-      window.removeEventListener("blur", leave);
+      stopBlur();
     };
   }, [items, present]);
 
@@ -232,6 +242,8 @@ function ContextMenuSurface({ menu, onDismiss, onExtent }: {
       {items.map((item, index) =>
         item.kind === "separator" ? (
           <div key={`separator:${index}`} role="separator" className="context-menu-separator" />
+        ) : item.kind === "title" ? (
+          <div key={`title:${index}`} className="context-menu-title" aria-hidden="true">{item.label}</div>
         ) : (
           <button
             key={item.id}
@@ -249,7 +261,8 @@ function ContextMenuSurface({ menu, onDismiss, onExtent }: {
             }}
           >
             {item.icon ? <Icon name={item.icon} size={14} /> : <span className="context-menu-icon" />}
-            <span className="context-menu-label">{item.label}</span>
+            <span className="context-menu-label">{item.label}{item.note && <small>{item.note}</small>}</span>
+            {item.detail && <span className="context-menu-detail">{item.detail}</span>}
             {item.shortcut && <kbd className="context-menu-shortcut">{item.shortcut}</kbd>}
           </button>
         ),
@@ -262,6 +275,13 @@ function ContextMenuSurface({ menu, onDismiss, onExtent }: {
 /** Keyboard-opened menus can be followed by the platform's own `contextmenu` event. */
 let lastKeyboardOpen = 0;
 const EDITABLE = "input, textarea, [contenteditable=''], [contenteditable='true']";
+
+/** A menu that drops from the button that was pressed, its right edge on the button's. */
+export function below(event: ReactMouseEvent<HTMLElement>): MenuAnchor {
+  const box = event.currentTarget.getBoundingClientRect();
+  // `detail` is 0 for a press from the keyboard.
+  return { x: box.right, y: box.bottom + 6, alignRight: true, source: event.detail ? "pointer" : "keyboard", returnFocus: event.currentTarget };
+}
 
 /**
  * Event handlers that open a menu from a row: right-click, Ctrl+click on macOS and a touch

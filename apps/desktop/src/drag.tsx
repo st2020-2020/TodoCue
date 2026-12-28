@@ -1,10 +1,14 @@
 import { useEffect, useRef, useState, type PointerEvent } from "react";
 import type { Board } from "@todocue/client";
 import type { ListView, MoveTaskInput, Task } from "@todocue/shared";
+import { isMotionReduced } from "./useReducedMotion.js";
 export interface TaskGroup {
   key: string;
   label: string;
   tasks: Task[];
+  /** A task that leads this group but is shown elsewhere (today's "next" card): a drop above the
+   *  group's first visible row lands before it, so another task can still be moved to the top. */
+  headId?: string;
 }
 export interface DragProjection {
   task: Task;
@@ -28,7 +32,7 @@ export function projectGroups(
   return groups.map((group) => {
     const tasks = group.tasks.filter((task) => task.id !== drag.task.id);
     if (group.key === drag.target) {
-      const before = tasks.findIndex((task) => task.id === drag.beforeId);
+      const before = drag.beforeId && drag.beforeId === group.headId ? 0 : tasks.findIndex((task) => task.id === drag.beforeId);
       tasks.splice(before < 0 ? tasks.length : before, 0, drag.task);
     }
     return { ...group, tasks };
@@ -188,7 +192,7 @@ export function useTaskDrag({
       // The card glides onto its slot while the write is in flight, as DragSettle does.
       const landing = new Promise<void>((resolve) => {
         const slot = document.querySelector<HTMLElement>(`.drag-placeholder[data-task-id="${CSS.escape(task.id)}"]`);
-        if (!slot || matchMedia("(prefers-reduced-motion: reduce)").matches) return resolve();
+        if (!slot || isMotionReduced()) return resolve();
         const rect = slot.getBoundingClientRect();
         projection = { ...projection, landing: { x: rect.left, y: rect.top } };
         setDrag(projection);

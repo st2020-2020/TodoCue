@@ -3,7 +3,6 @@ import { execFile } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { RUNTIME_VERSION, TodoCueError, ErrorCodes, type DoctorCheck } from "@todocue/shared";
 import { HelperNotifier, TaskEngine, defaultHelperCandidates, openDatabase } from "@todocue/engine";
@@ -36,13 +35,14 @@ import {
 const execFileP = promisify(execFile);
 type Ctx = { client: () => TodoCueClient; out: () => OutputOptions; home: () => string | undefined };
 
+// Both go through runtimeRoot(), which is right whether the CLI runs from the workspace's
+// per-package dist folders or from the Windows package's single bundle at packages/cli/dist.
 function cliEntryPath(): string {
-  // packages/cli/dist/commands/ops.js -> packages/cli/dist/index.js
-  return path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "index.js");
+  return path.join(runtimeRoot(), "packages", "cli", "dist", "index.js");
 }
 
 function repoRoot(): string {
-  return path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..");
+  return runtimeRoot();
 }
 
 function builtApp(name: string): string | null {
@@ -82,11 +82,15 @@ export function registerOpsCommands(program: Command, ctx: Ctx): void {
     .description("run the runtime in the foreground (also used by the background service)")
     .option("--port <n>")
     .action(async (opts) => {
-      if (process.platform === "win32" && packagedHelper()) {
+      const managed = process.platform === "win32" && process.env.TODOCUE_HOST_PID === String(process.ppid);
+      const helper = process.platform === "win32" && packagedHelper();
+      if (managed && !helper) throw new Error("Packaged runtime helper missing");
+      if (helper) {
         const paths = runtimePaths(resolveHome(ctx.home()));
         registerWindowsHome(windowsSpec(paths, { nodePath: process.execPath, cliEntry: cliEntryPath() }));
       }
-      const rt = await startRuntime({ home: ctx.home(), port: opts.port ? Number.parseInt(opts.port, 10) : undefined });
+      const windowsHostPort = managed ? Number(process.env.TODOCUE_HOST_PORT) : undefined;
+      const rt = await startRuntime({ home: ctx.home(), port: opts.port ? Number.parseInt(opts.port, 10) : undefined, windowsHostPort });
       const shutdown = async (sig: string) => {
         process.stdout.write(`received ${sig}, stopping\n`);
         await rt.stop();
@@ -142,7 +146,8 @@ export function registerOpsCommands(program: Command, ctx: Ctx): void {
     const paths = runtimePaths(resolveHome(ctx.home()));
     const la = await launchAgentStatus(paths);
     const alive = await isRuntimeAlive(paths);
-    print(ctx.out(), { launchAgent: la, runtime: alive }, () =>
+    const runtime = alive && { baseUrl: alive.baseUrl, pid: alive.pid, startedAt: alive.startedAt, runtimeVersion: alive.runtimeVersion };
+    print(ctx.out(), { launchAgent: la, runtime }, () =>
       [
         `${serviceLabel}: ${la.detail}`,
         alive ? `runtime: reachable at ${alive.baseUrl} (pid ${alive.pid}, v${alive.runtimeVersion})` : "runtime: not reachable",
@@ -243,7 +248,9 @@ export function registerOpsCommands(program: Command, ctx: Ctx): void {
       add("launchAgent", la.installed && la.loaded, la.detail, la.installed ? (la.loaded ? "ok" : "warn") : "warn");
       const notifier = new HelperNotifier({ searchPaths: [packagedHelper() ?? "", ...defaultHelperCandidates(home), path.join(repoRoot(), "apps/macos/build/TodoCueNotifier.app/Contents/MacOS/TodoCueNotifier")] });
       const helper = notifier.resolveHelper();
-      add("notifierHelper", !!helper, helper ?? "TodoCueNotifier not found; reminders fall back to osascript (no click-through). Run `npm run macos:build && todocue install`");
+      add("notifierHelper", !!helper, helper ?? (process.platform === "win32"
+        ? "TodoCueNotifier.exe not found; reinstall the Windows app and open it once"
+        : "TodoCueNotifier not found; reminders fall back to osascript (no click-through). Run `npm run macos:build && todocue install`"));
       const alive = await isRuntimeAlive(paths);
       add("runtime", !!alive, alive ? `reachable at ${alive.baseUrl} (pid ${alive.pid})` : "not reachable; run `todocue service start` or `todocue serve`", alive ? "ok" : "error");
       // Handled before the runtime branch: opening System Settings needs only the helper,
@@ -253,7 +260,9 @@ export function registerOpsCommands(program: Command, ctx: Ctx): void {
         add(
           "notificationSettings",
           r.ok,
-          r.ok ? `opened ${r.url}` : "could not open System Settings; open it manually: System Settings › Notifications › TodoCueNotifier",
+          r.ok ? `opened ${r.url}` : process.platform === "win32"
+            ? "could not open Windows Settings; open Settings > System > Notifications > TodoCue"
+            : "could not open System Settings; open it manually: System Settings › Notifications › TodoCueNotifier",
           r.ok ? "ok" : "warn",
         );
       }

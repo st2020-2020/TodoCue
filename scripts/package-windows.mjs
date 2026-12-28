@@ -2,65 +2,58 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
-import { materializeWorkspaceLinks, stageRuntime } from "./stage-runtime.mjs";
 import { checkRelease, checkVersions } from "./release.mjs";
-import { runWindowsBundler } from "./windows-bundler.mjs";
+import { buildWindowsInstallers, windowsInstallerPlan } from "./windows-bundler.mjs";
+import { signatureOf, signingPlan } from "./windows-signing.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 if (process.platform !== "win32" || !["x64", "arm64"].includes(process.arch)) throw new Error("Build on a Windows x64 or ARM64 runner");
 const version = checkVersions(root);
+const plan = windowsInstallerPlan(version, process.arch, process.argv.slice(2));
 if (process.argv.includes("--release")) checkRelease(root, process.env.GITHUB_REF_TYPE === "tag" ? process.env.GITHUB_REF_NAME : undefined);
+const signed = signingPlan(process.env) !== null;
 const arch = process.arch, target = `${arch === "arm64" ? "aarch64" : "x86_64"}-pc-windows-msvc`;
-const nodeVersion = "26.7.0";
-const hashes = { arm64: "be8775204cfceca5a73c30f91bf0de5e85274c01b776dc13f16b91aa251ebb01", x64: "d3bd72755141ed32bbcd841228ee81897c8a98d50dfa7dae2179399a0a7c90f8" };
 const native = path.join(root, "apps/desktop/src-tauri");
-const cache = path.join(native, "target/downloads"); fs.mkdirSync(cache, { recursive: true });
 function run(command, args, opts = {}) { execFileSync(command, args, { cwd: root, stdio: "inherit", ...opts }); }
+/** The licences of the libraries compiled into the runtime and the command line. */
+function notices() {
+  const { packages, resolve } = JSON.parse(execFileSync("cargo", ["metadata", "--format-version", "1", "--locked", "--offline", "--filter-platform", target, "--manifest-path", path.join(root, "crates/Cargo.toml")], { encoding: "utf8", maxBuffer: 1 << 28 }));
+  const byId = new Map(packages.map(item => [item.id, item])), nodes = new Map(resolve.nodes.map(node => [node.id, node]));
+  const used = new Set(), queue = packages.filter(item => ["todocue-server", "todocue-cli"].includes(item.name)).map(item => item.id);
+  for (let id = queue.pop(); id; id = queue.pop()) {
+    if (used.has(id)) continue;
+    used.add(id);
+    queue.push(...nodes.get(id).deps.filter(dep => dep.dep_kinds.some(({ kind }) => kind === null)).map(dep => dep.pkg));
+  }
+  return [...used].map(id => byId.get(id)).filter(item => item.source).sort((a, b) => a.name.localeCompare(b.name)).map(item => {
+    const directory = path.dirname(item.manifest_path);
+    const texts = fs.readdirSync(directory).filter(name => /^(licen[cs]e|copying|notice)/i.test(name) && fs.statSync(path.join(directory, name)).isFile());
+    return [`${item.name} ${item.version} (${item.license ?? "see below"})`, item.repository, ...texts.map(name => fs.readFileSync(path.join(directory, name), "utf8").trim())].filter(Boolean).join("\n\n");
+  }).join(`\n\n${"=".repeat(80)}\n\n`) + "\n";
+}
 const npm = path.join(path.dirname(process.execPath), "node_modules/npm/bin/npm-cli.js");
 run(process.execPath, [npm, "run", "desktop:build"]);
-const distributionName = `node-v${nodeVersion}-win-${arch}`;
-const archive = path.join(cache, `${distributionName}.zip`);
-if (!fs.existsSync(archive)) {
-  const response = await fetch(`https://nodejs.org/dist/v${nodeVersion}/${distributionName}.zip`);
-  if (!response.ok) throw new Error(`Node download failed: ${response.status}`);
-  fs.writeFileSync(archive, Buffer.from(await response.arrayBuffer()));
-}
-if (createHash("sha256").update(fs.readFileSync(archive)).digest("hex") !== hashes[arch]) throw new Error("Official Node distribution checksum mismatch");
-run("tar.exe", ["-xf", archive, "-C", cache]);
-const distribution = path.join(cache, distributionName);
 const staging = path.join(native, "target/staged");
 fs.rmSync(staging, { recursive: true, force: true }); fs.mkdirSync(staging, { recursive: true });
-const runtime = path.join(staging, "runtime"); stageRuntime(root, runtime);
-fs.mkdirSync(path.join(runtime, "bin")); fs.copyFileSync(path.join(distribution, "node.exe"), path.join(runtime, "bin/node.exe"));
-fs.copyFileSync(path.join(distribution, "LICENSE"), path.join(runtime, "NODE-LICENSE"));
-run(path.join(distribution, "node.exe"), [path.join(distribution, "node_modules/npm/bin/npm-cli.js"), "ci", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund"], { cwd: runtime });
-materializeWorkspaceLinks(runtime);
-run(path.join(distribution, "node.exe"), [path.join(runtime, "packages/cli/dist/index.js"), "--version"]);
-const prebuilds = path.join(runtime, "node_modules/better-sqlite3/prebuilds");
-for (const file of fs.readdirSync(prebuilds)) if (file !== `win32-${arch}.node`) fs.rmSync(path.join(prebuilds, file), { force: true, recursive: true });
-run(path.join(runtime, "bin/node.exe"), ["--input-type=module", "-e", "import Database from 'better-sqlite3'; const db=new Database(':memory:'); if(db.prepare('select 1 as n').get().n!==1)process.exit(1); db.close();"], { cwd: runtime });
-run("cargo", ["build", "--release", "--locked", "--manifest-path", path.join(native, "Cargo.toml"), "--target", target, "--bin", "todocue-cli", "--bin", "todocue-runtime", "--bin", "TodoCueNotifier"]);
+// The runtime and the command line are native programs (crates/). The C runtime goes inside every
+// program: a PC without the Visual C++ redistributable must run them too.
+const built = path.join(root, "crates/target/windows-package", target, "release");
+run("cargo", ["build", "--release", "--locked", "--manifest-path", path.join(root, "crates/Cargo.toml"), "--target", target, "-p", "todocue-server", "-p", "todocue-cli", "--bins"],
+  { env: { ...process.env, RUSTFLAGS: "-C target-feature=+crt-static", CARGO_TARGET_DIR: path.join(root, "crates/target/windows-package") } });
+run("cargo", ["build", "--release", "--locked", "--manifest-path", path.join(native, "Cargo.toml"), "--target", target, "--bin", "TodoCueNotifier"],
+  { env: { ...process.env, STATIC_VCRUNTIME: "true" } });
 const binaries = path.join(staging, "binaries"); fs.mkdirSync(binaries);
-for (const name of ["todocue-cli", "todocue-runtime", "TodoCueNotifier"]) fs.copyFileSync(path.join(native, "target", target, "release", `${name}.exe`), path.join(binaries, `${name}-${target}.exe`));
-fs.cpSync(path.join(root, "skills/todocue"), path.join(staging, "skills/todocue"), { recursive: true });
-const config = {
-  bundle: { active: true, targets: ["nsis"], resources: { "target/staged/runtime/": "runtime/", "target/staged/skills/": "skills/" }, externalBin: ["target/staged/binaries/todocue-cli", "target/staged/binaries/todocue-runtime", "target/staged/binaries/TodoCueNotifier"],
-    windows: { webviewInstallMode: { type: "offlineInstaller" }, nsis: { installMode: "currentUser", installerHooks: "windows-hooks.nsh", languages: ["English", "SimpChinese"] } } },
-};
-fs.writeFileSync(path.join(native, "target/windows-config.json"), JSON.stringify(config, null, 2));
-// Rust caches may contain installers from an older version/product name.
-const output = path.join(native, "target", target, "release", "bundle/nsis");
-fs.rmSync(output, { recursive: true, force: true });
-await runWindowsBundler(process.execPath, [npm, "run", "tauri", "--workspace", "@todocue/desktop", "--", "build", "--target", target, "--config", "src-tauri/target/windows-config.json"], { cwd: root });
-for (const file of fs.readdirSync(output).filter(file => file.endsWith(".exe"))) {
-  fs.writeFileSync(path.join(output, `${file}.sha256`), `${createHash("sha256").update(fs.readFileSync(path.join(output, file))).digest("hex")}  ${file}\n`);
+for (const [name, from] of [["todocue-cli", built], ["todocue-runtime", built], ["TodoCueNotifier", path.join(native, "target", target, "release")]]) {
+  const program = path.join(from, `${name}.exe`);
+  if (/vcruntime140/i.test(fs.readFileSync(program, "latin1"))) throw new Error(`${name}.exe needs the Visual C++ redistributable`);
+  fs.copyFileSync(program, path.join(binaries, `${name}-${target}.exe`));
 }
-const installers = fs.readdirSync(output).filter(file => file.endsWith(".exe"));
-if (installers.length !== 1) throw new Error("Expected exactly one Windows installer");
-const releaseOut = path.join(root, "apps/desktop/build");
-fs.mkdirSync(releaseOut, { recursive: true });
-const name = `TodoCue-${version}-Windows-${arch}-setup.exe`;
-fs.copyFileSync(path.join(output, installers[0]), path.join(releaseOut, name));
-fs.writeFileSync(path.join(releaseOut, `${name}.sha256`), `${createHash("sha256").update(fs.readFileSync(path.join(releaseOut, name))).digest("hex")}  ${name}\n`);
-console.log(`Windows ${arch} installer: ${path.join(releaseOut, name)}`);
+if (execFileSync(path.join(built, "todocue-cli.exe"), ["--version"], { encoding: "utf8" }).trim() !== version) throw new Error("crates/ has another version than package.json");
+fs.cpSync(path.join(root, "skills/todocue"), path.join(staging, "skills/todocue"), { recursive: true });
+fs.writeFileSync(path.join(staging, "THIRD-PARTY-NOTICES.txt"), notices());
+await buildWindowsInstallers({ root, target, npm, plan, signed });
+for (const { name } of plan) {
+  const signature = signatureOf(path.join(root, "apps/desktop/build", name));
+  if (signed && !signature) throw new Error(`${name} came out unsigned`);
+  console.log(signature ? `${name}: signed by ${signature.signer}${signature.stamped ? "" : ", without a timestamp"}` : `${name}: not signed`);
+}

@@ -1,4 +1,4 @@
-import { TodoCueError, type ContextInfo } from "@todocue/shared";
+import { TodoCueError, type ContextInfo, type RecurrenceRule } from "@todocue/shared";
 import { addDays } from "@todocue/engine";
 
 const WEEKDAYS: Record<string, number> = {
@@ -11,12 +11,39 @@ export function parseWeekdays(v: string): number[] {
     .split(/[,\s]+/)
     .filter(Boolean)
     .map((w) => {
-      const n = Number.parseInt(w, 10);
-      if (Number.isInteger(n) && n >= 1 && n <= 7) return n;
+      if (/^[1-7]$/.test(w)) return Number(w);
       const d = WEEKDAYS[w.toLowerCase()];
       if (!d) throw TodoCueError.validation(`unknown weekday: ${w}`);
       return d;
     });
+}
+
+const REPEATS = ["daily", "weekly", "monthly", "yearly", "workday", "interval"];
+
+/** The rule `--repeat` and its companions describe; null without `--repeat`. */
+export function parseRepeat(opts: { repeat?: string; weekdays?: string; on?: string; every?: string }): RecurrenceRule | null {
+  const kind = opts.repeat;
+  if (kind !== undefined && !REPEATS.includes(kind)) {
+    throw TodoCueError.validation(`--repeat must be one of ${REPEATS.join(", ")}`);
+  }
+  if (opts.weekdays !== undefined && kind !== "weekly") throw TodoCueError.validation("--weekdays requires --repeat weekly");
+  if (opts.on !== undefined && kind !== "monthly" && kind !== "yearly") throw TodoCueError.validation("--on requires --repeat monthly or yearly");
+  if (opts.every !== undefined && kind !== "interval") throw TodoCueError.validation("--every requires --repeat interval");
+  if (kind === "weekly") return { kind, weekdays: parseWeekdays(opts.weekdays ?? "") };
+  if (kind === "monthly") {
+    if (!/^\d{1,2}$/.test(opts.on ?? "")) throw TodoCueError.validation("--repeat monthly needs --on <day>, 1 to 31");
+    return { kind, day: Number(opts.on) };
+  }
+  if (kind === "yearly") {
+    const on = /^(\d{1,2})-(\d{1,2})$/.exec(opts.on ?? "");
+    if (!on) throw TodoCueError.validation("--repeat yearly needs --on <MM-DD>");
+    return { kind, month: Number(on[1]), day: Number(on[2]) };
+  }
+  if (kind === "interval") {
+    if (!/^\d{1,3}$/.test(opts.every ?? "")) throw TodoCueError.validation("--repeat interval needs --every <days>, 2 to 365");
+    return { kind, days: Number(opts.every) };
+  }
+  return kind === undefined ? null : { kind } as RecurrenceRule;
 }
 
 /** Resolve `today`, `tomorrow`, `+Nd`, or YYYY-MM-DD. */

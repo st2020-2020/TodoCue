@@ -1,0 +1,20 @@
+[package]
+name = "todocue-core-node"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "Test-only bridge: lets the TypeScript suites drive the Rust core in process"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+todocue-core = { path = "../todocue-core" }
+napi = { version = "3", default-features = false, features = ["napi8"] }
+napi-derive = "3"
+rusqlite = "0.37"
+base64 = "0.22"
+serde_json = { version = "1", features = ["preserve_order"] }
+
+[build-dependencies]
+napi-build = "2"

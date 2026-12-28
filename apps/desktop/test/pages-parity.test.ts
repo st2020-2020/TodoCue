@@ -233,7 +233,8 @@ describe("notification status", () => {
     const win = notificationStatus(notifier("denied"), "windows", "zh-CN");
     expect(mac.state).toBe("denied");
     expect(mac.actions).toEqual({ request: false, openSettings: true, test: true });
-    expect(win.reason).toMatch(/专注助手/);
+    expect(win.actions).toEqual({ request: false, openSettings: true, test: false });
+    expect(win.reason).toMatch(/Windows 设置.*总开关和 TodoCue/);
     expect(mac.reason).not.toMatch(/专注助手/);
   });
   it("offers a request only when permission was never asked", () => {
@@ -251,7 +252,7 @@ describe("notification status", () => {
     expect(testResultLabel({ ok: true, channel: "toast" }, "zh-CN")).toBe("已提交给系统（toast），没看到的话请检查专注模式和通知样式");
     expect(testResultLabel({ ok: false }, "en")).toBe("Could not send");
     expect(requestResultLabel({ authorization: "authorized", needsSystemSettings: false }, "macos", "zh-CN")).toBe("已授权");
-    expect(requestResultLabel({ authorization: "denied", needsSystemSettings: true }, "windows", "zh-CN")).toMatch(/专注助手/);
+    expect(requestResultLabel({ authorization: "denied", needsSystemSettings: true }, "windows", "zh-CN")).toMatch(/总开关和 TodoCue/);
   });
 });
 
@@ -271,8 +272,8 @@ describe("task form for repeating tasks", () => {
     expect(on.scheduledDate).toBeUndefined();
   });
   it("starts the repeat from the planned day", () => {
-    expect(startRepeat({ ...base, scheduledMode: "date", scheduledDate: "2026-11-02" })).toEqual({ start: "2026-11-02" });
-    expect(startRepeat({ ...base, scheduledMode: "none" })).toEqual({});
+    expect(startRepeat({ ...base, scheduledMode: "date", scheduledDate: "2026-11-02" })).toEqual({ start: "2026-11-02", weekdays: [1], monthDay: 2 });
+    expect(startRepeat({ ...base, scheduledMode: "none" })).toMatchObject({ start: base.start });
   });
   it("completes HH:mm inputs with seconds", () => {
     const payload = draftPayload({ ...base, scheduledMode: "time", scheduledDate: "2026-10-19", scheduledTime: "14:30", reminder: "2026-10-19T14:00" }) as Record<string, unknown>;

@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const state = vi.hoisted(() => ({ root: "", installed: true, healthy: true, installedSpecs: [] as { home: string; nodePath: string; cliEntry: string; port?: number }[], starts: 0 }));
+const state = vi.hoisted(() => ({ root: "", installed: true, healthy: true, installedSpecs: [] as { home: string; nodePath: string; cliEntry: string; port?: number }[], starts: 0, wedged: false, restarts: 0 }));
 vi.mock("@todocue/server", async importOriginal => ({
   ...await importOriginal<typeof import("@todocue/server")>(),
   runtimeRoot: () => state.root,
@@ -13,7 +13,8 @@ vi.mock("../src/windows-service.js", async importOriginal => ({
   ...await importOriginal<typeof import("../src/windows-service.js")>(),
   ensureWindowsCliPath: async () => false,
   windowsStatus: async () => ({ installed: state.installed, loaded: state.healthy }),
-  windowsStart: async () => { state.starts++; state.healthy = true; },
+  windowsStart: async () => { state.starts++; state.healthy = !state.wedged; },
+  windowsRestart: async () => { state.restarts++; state.wedged = false; state.healthy = true; },
   windowsInstall: async (paths: { home: string }, spec: { home: string; nodePath: string; cliEntry: string; port?: number }) => {
     state.installedSpecs.push(spec);
     fs.writeFileSync(path.join(paths.home, "windows-runtime.json"), JSON.stringify(spec, null, 2));
@@ -33,7 +34,7 @@ beforeEach(() => {
   state.root = path.join(temporary, "current app/runtime");
   fs.mkdirSync(path.dirname(state.root), { recursive: true });
   fs.writeFileSync(path.join(path.dirname(state.root), "todocue-cli.exe"), "packaged launcher fixture");
-  state.installed = true; state.healthy = true; state.installedSpecs = []; state.starts = 0;
+  state.installed = true; state.healthy = true; state.installedSpecs = []; state.starts = 0; state.wedged = false; state.restarts = 0;
   vi.stubEnv("LOCALAPPDATA", path.join(temporary, "user local"));
 });
 afterEach(() => {
@@ -69,6 +70,16 @@ describe("Windows GUI bootstrap preserves service configuration", () => {
     expect((await bootstrapOnWindows()).running).toBe(true);
     expect(state.installedSpecs).toEqual([]); expect(state.starts).toBe(1);
     expect(installedWindowsPort(home)).toBe(47832);
+  });
+  it("restarts a service that is running but no longer answers", async () => {
+    write(manifest(state.root, 47832)); state.healthy = false; state.wedged = true;
+    vi.useFakeTimers();
+    try {
+      const result = bootstrapOnWindows();
+      await vi.advanceTimersByTimeAsync(21_000);
+      expect((await result).running).toBe(true);
+    } finally { vi.useRealTimers(); }
+    expect(state.starts).toBe(1); expect(state.restarts).toBe(1);
   });
   it.each([undefined, null, -1, 65536, 1.5, "47832"])("ignores an absent or invalid installed port %s", port => {
     write({ port }); expect(installedWindowsPort(home)).toBeUndefined();

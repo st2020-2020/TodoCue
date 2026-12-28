@@ -116,6 +116,8 @@ for (const eol of ['\n', '\r\n']) test(`desktop versions advance together with $
   write('apps/desktop/src-tauri/tauri.conf.json', { version: '0.1.0' });
   write('apps/desktop/src-tauri/Cargo.toml', '[package]\nname = "todocue-desktop"\nversion = "0.1.0"\nedition = "2021"\n\n[dependencies]\nthird-party = "0.1.0"\n'.replaceAll('\n', eol));
   write('apps/desktop/src-tauri/Cargo.lock', 'version = 4\n\n[[package]]\nname = "third-party"\nversion = "0.1.0"\n\n[[package]]\nname = "todocue-desktop"\nversion = "0.1.0"\n'.replaceAll('\n', eol));
+  write('crates/Cargo.toml', '[workspace]\nresolver = "2"\n\n[workspace.package]\nversion = "0.1.0"\nedition = "2021"\n'.replaceAll('\n', eol));
+  write('crates/Cargo.lock', ['todocue-cli', 'todocue-core', 'todocue-server'].map(name => `[[package]]\nname = "${name}"\nversion = "0.1.0"\n`).concat('[[package]]\nname = "todocue-core-node"\nversion = "0.0.0"\n').join('\n').replaceAll('\n', eol));
   git(directory, 'add', '.'); git(directory, 'commit', '-qm', 'desktop fixture');
   write('release-notes/v0.1.1.md', 'Desktop release');
   execFileSync(process.execPath, ['--input-type=module', '-e', 'const { prepareRelease } = await import(process.env.RELEASE_SCRIPT); prepareRelease(process.env.RELEASE_FIXTURE, "patch");'], { env: { ...gitEnv, RELEASE_SCRIPT: pathToFileURL(path.resolve(import.meta.dirname, '../release.mjs')).href, RELEASE_FIXTURE: directory }, stdio: 'pipe' });
@@ -125,8 +127,14 @@ for (const eol of ['\n', '\r\n']) test(`desktop versions advance together with $
   assert.match(cargo, /version = "0.1.1"/); assert.match(cargo, /third-party = "0.1.0"/);
   const lock = fs.readFileSync(path.join(directory, 'apps/desktop/src-tauri/Cargo.lock'), 'utf8');
   assert.match(lock, /name = "third-party"\r?\nversion = "0.1.0"/); assert.match(lock, /name = "todocue-desktop"\r?\nversion = "0.1.1"/);
+  assert.match(fs.readFileSync(path.join(directory, 'crates/Cargo.toml'), 'utf8'), /version = "0.1.1"/);
+  const crates = fs.readFileSync(path.join(directory, 'crates/Cargo.lock'), 'utf8');
+  assert.equal(crates.match(/version = "0.1.1"/g).length, 3); assert.match(crates, /todocue-core-node"\r?\nversion = "0.0.0"/);
   assert.equal(cargo.includes('\r\n'), eol === '\r\n');
   assert.equal(lock.includes('\r\n'), eol === '\r\n');
   write('apps/desktop/src-tauri/tauri.conf.json', { version: '0.1.0' });
   assert.throws(() => checkRelease(directory), /tauri.conf/);
+  write('apps/desktop/src-tauri/tauri.conf.json', { version: '0.1.1' });
+  write('crates/Cargo.lock', crates.replace('0.1.1', '0.1.0'));
+  assert.throws(() => checkRelease(directory), /crates.Cargo.lock/);
 });

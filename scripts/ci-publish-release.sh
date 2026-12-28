@@ -20,11 +20,15 @@ else
   gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
     --title "TodoCue $tag" --notes-file "$notes"
 fi
-gh release upload "$tag" --repo "$GITHUB_REPOSITORY" --clobber \
-  "release-assets/TodoCue-$RELEASE_VERSION-macOS-arm64.dmg" \
-  "release-assets/TodoCue-$RELEASE_VERSION-macOS-x64.dmg" \
+mac=()
+if [[ "${RELEASE_MACOS:-true}" != false ]]; then
+  mac=("release-assets/TodoCue-$RELEASE_VERSION-macOS-arm64.dmg" "release-assets/TodoCue-$RELEASE_VERSION-macOS-x64.dmg")
+fi
+gh release upload "$tag" --repo "$GITHUB_REPOSITORY" --clobber ${mac[@]+"${mac[@]}"} \
   "release-assets/TodoCue-$RELEASE_VERSION-Windows-arm64-setup.exe" \
+  "release-assets/TodoCue-$RELEASE_VERSION-Windows-arm64-online-setup.exe" \
   "release-assets/TodoCue-$RELEASE_VERSION-Windows-x64-setup.exe" \
+  "release-assets/TodoCue-$RELEASE_VERSION-Windows-x64-online-setup.exe" \
   release-assets/SHA256SUMS
 gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --latest \
   --title "TodoCue $tag" --notes-file "$notes"

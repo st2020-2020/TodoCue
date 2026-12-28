@@ -1,0 +1,439 @@
+/* Windows: the pages behind the panel, on the same glass as windows.css, whose names it uses.
+   Plain class names only; see the note there. */
+body[data-platform="windows"][data-surface="panel"] {
+  /* ---- one margin for every page ---- */
+  & .tool-page, & .inbox-page, & .smart-capture, & .focus-pane, & .workflow, & .protection, & .periodic-page, & .composer-page,
+  & .updates, & .activity { min-width: 0; padding: 0 var(--page) 18px; color: var(--f-1); font-variant-numeric: tabular-nums; scrollbar-width: none; }
+  & .tool-page > *, & .focus-pane > .page-scroll, & .focus-pane fieldset, & .smart-capture > .page-scroll, & .planner-list, & .planner-list li, & .outlook-switch { padding-inline: 0; }
+  & .planner-list li > div, & .planner-list li > button { padding-inline: 0; }
+  /* What belongs together stands on one card. */
+  & .planner > section, & .planner-settings fieldset, & .workflow section, & .reminder-policy fieldset, & .reminder-policy section, & .updates details, & .updates-overview, & .outlook-row, & .outlook-file, & .protection-item,
+  & .periodic-row, & .checklists .checklist-section, & .inbox-list li, & .day-agenda, & .completed-list section, & .settings-tab-content section, & .composer-page .composer-canvas, & .composer-page .page-scroll > .surface-card,
+  & .focus-pane .focus-face, & .focus-setup, & .capture-list > *, & .calendar-page .calendar-grid, & .agent-review, & .welcome, & .activity-review, & .rp-privacy, & .settings-tab-content {
+    border: 0; border-radius: var(--r-lg); background: var(--f-glass); box-shadow: inset 0 0 0 1px var(--f-edge), var(--f-shade); }
+  & .tool-tabs { margin: 0 var(--page) 10px; background: var(--f-fill); }
+  & .tool-tabs button { font-size: 14px; color: var(--f-2); }
+  & .tool-tabs button:hover { color: var(--f-1); }
+  & .tool-tabs button[aria-selected="true"] { background: var(--f-1); color: var(--f-raised); }
+  & .tool-options button small { font-size: 12px; line-height: 18px; color: var(--f-3); }
+  & .review section { border-radius: var(--r-lg); background: var(--f-glass); box-shadow: inset 0 0 0 1px var(--f-edge), var(--f-shade); }
+  & .review h3 { font-size: 15px; line-height: 24px; font-weight: 600; }
+  & .review h4, & .review small, & .review-quiet, & .review-foot, & .review-legend, & .review-value, & .review-weekday { color: var(--f-3); }
+  & .review h4, & .review small, & .review-foot { font-size: 13px; }
+  & .review-number { font-family: var(--win-display); }
+  & .review-week strong { font-size: 15px; }
+  & .review-now { background: var(--f-fill); color: var(--f-main); font-size: 13px; }
+  & .review-day:hover, & .review-day[aria-pressed="true"] { background: var(--f-fill); }
+  & .review-day.is-today .review-weekday { background: var(--f-1); color: var(--f-raised); }
+  & .review-title { font-size: 14px; color: var(--f-1); }
+  & .review-title:hover { color: var(--f-main); }
+  & .settings-link { font-size: 14px; }
+  & .settings-link small { font-size: 12px; }
+  & .settings-input { border: 0; background: var(--f-fill); font-size: 14px; }
+  & .sound-label { font-size: 14px; line-height: 22px; font-weight: 400; }
+  & .settings-quiet { font-size: 13px; line-height: 20px; color: var(--f-3); }
+  & .sound-choices button { min-height: 32px; background: none; font-size: 13px; color: var(--f-3); }
+  & .sound-choices button:hover:enabled { color: var(--f-1); }
+  & .sound-choices button[aria-checked="true"] { background: var(--f-1); color: var(--f-raised); }
+  & .page-stage .tool-status { padding: 4px var(--page); }
+  & .tool-query:focus-within { box-shadow: none; }
+  & .smart-capture.tile, & .focus-pane.tile, & .periodic-page.tile, & .composer-page.tile, & .detail-page.tile, & .completed-search.tile,
+  & .calendar-agenda.graphite, & .completed-list.graphite { background: none; border: 0; border-radius: 0; box-shadow: none; --text: var(--f-1); --muted: var(--f-3); color: var(--f-1); }
+
+  /* ---- type ---- */
+  & .planner h3, & .checklists h3, & .outlook-calendar h3, & .reminder-policy h3, & .updates h3, & .workflow h3, & .protection h3, & .periodic-page h3, & .composer-page h3 { font-size: 15px; line-height: 24px; font-weight: 600; color: var(--f-1); }
+  & .planner small, & .checklists small, & .outlook-calendar small, & .reminder-policy small, & .updates small, & .workflow small, & .protection small, & .inbox-page small, & .smart-capture small,
+  & .planner .muted, & .checklists .muted, & .outlook-calendar .muted, & .reminder-policy .muted, & .updates .muted, & .workflow .muted, & .protection .muted, & .inbox-page .muted, & .smart-capture .muted,
+  & .workflow-empty, & .inbox-empty, & .inbox-hint, & .inbox-selection, & .is-checked, & .rp-status, & .focus-state { color: var(--f-3); }
+  & .planner-overload, & .outlook-warning, & .inbox-failure, & .field-error, & .error, & .completed-failed, & .rp-status[data-quiet="true"],
+  & .inbox-timing[data-kind="missed"], & .inbox-timing[data-kind="failed"], & .smart-capture [role="alert"], & .reminder-policy [role="alert"], & .planner-page [role="alert"] { color: var(--f-red); font-weight: 600; }
+  & .inbox-result, & .inbox-page [role="alert"], & .wf-next, & .checklists [role="alert"], & .focus-pane [role="alert"], & .conflict-banner, & .reschedule-warning {
+    border: 0; border-radius: var(--r-sm); padding: 8px 12px; background: var(--f-fill); color: var(--f-1); overflow-wrap: anywhere; }
+
+  /* ---- fields and buttons ---- */
+  & .tool-page input:not([type="checkbox"], [type="radio"]), & .tool-page select, & .tool-page textarea,
+  & .inbox-page input:not([type="checkbox"], [type="radio"]), & .inbox-page select,
+  & .focus-pane input:not([type="checkbox"], [type="radio"]), & .focus-pane select,
+  & .workflow input:not([type="checkbox"], [type="radio"]), & .workflow select, & .workflow textarea,
+  & .protection input:not([type="checkbox"], [type="radio"]), & .protection select,
+  & .smart-capture input:not([type="checkbox"], [type="radio"]), & .smart-capture select, & .smart-capture textarea {
+    min-width: 0; max-width: 100%; min-height: 36px; padding: 6px 10px; border: 0; border-radius: var(--r-xs); background: var(--f-fill); color: var(--f-1); font-size: 14px; box-shadow: none; }
+  & input[type="checkbox"], & input[type="radio"], & progress { accent-color: var(--f-main); }
+  & .planner-action, & .planner-days button, & .workflow button, & .protection button, & .updates button, & .outlook-file button, & .outlook-calendar button, & .inbox-page button:not(.inbox-row, .inbox-title),
+  & .rp-row button, & .reminder-policy button, & .schedule-presets button, & .estimate-presets button, & .project-choices button, & .checklist-actions .pill {
+    min-height: 34px; padding: 0 12px; border: 0; border-radius: 17px; background: var(--f-fill); color: var(--f-1); font-size: 14px; font-weight: 400; box-shadow: none; }
+  & .planner-action:hover:enabled, & .planner-days button:hover:enabled, & .workflow button:hover:enabled, & .protection button:hover:enabled, & .updates button:hover:enabled, & .outlook-calendar button:hover:enabled,
+  & .inbox-page button:not(.inbox-row, .inbox-title):hover:enabled, & .reminder-policy button:hover:enabled, & .schedule-presets button:hover:enabled, & .estimate-presets button:hover:enabled, & .project-choices button:hover:enabled { background: var(--f-fill-2); color: var(--f-1); box-shadow: none; }
+  /* Chosen, and the one main thing to press. */
+  & .checklist-actions .pill[aria-pressed="true"], & .planner-days button[aria-pressed="true"], & .focus-presets button[aria-pressed="true"], & .inbox-page .inbox-filters button[aria-pressed="true"], & .outlook-calendar .outlook-switch button[aria-pressed="true"],
+  & .interval-presets .pill.selected, & .composer-popover .segment button.selected,
+  & .workflow button.wf-primary, & .protection .protection-primary, & .updates-overview button, & .outlook-calendar .outlook-primary, & .inbox-page .inbox-line button.inbox-main {
+    background: var(--f-main); color: var(--f-on); border-color: transparent; box-shadow: none; font-weight: 600; }
+  & .planner-days button[aria-pressed="true"]:hover:enabled, & .focus-presets button[aria-pressed="true"]:hover:enabled, & .inbox-page .inbox-filters button[aria-pressed="true"]:hover:enabled, & .outlook-calendar .outlook-switch button[aria-pressed="true"]:hover:enabled,
+  & .workflow button.wf-primary:hover:enabled, & .protection .protection-primary:hover:enabled, & .updates-overview button:hover:enabled, & .outlook-calendar .outlook-primary:hover:enabled, & .inbox-page .inbox-line button.inbox-main:hover:enabled { background: var(--f-main-2); color: var(--f-on); }
+  & .planner progress, & .checklists progress { appearance: none; height: 3px; border: 0; border-radius: 2px; overflow: hidden; background: var(--f-fill-2); }
+  & .planner progress::-webkit-progress-bar, & .checklists progress::-webkit-progress-bar { background: var(--f-fill-2); }
+  & .planner progress::-webkit-progress-value, & .checklists progress::-webkit-progress-value { background: var(--f-main); border-radius: inherit; }
+
+  /* ---- sections and rows: space instead of lines ---- */
+  & .planner { --planner-soft: var(--f-fill); }
+  & .outlook-calendar { --outlook-line: var(--f-fill-2); --outlook-tint: var(--f-fill); }
+  & .planner > section, & .planner-settings fieldset, & .workflow section, & .reminder-policy fieldset, & .reminder-policy section, & .updates details, & .checklists .checklist-section { margin: 0 0 8px; padding: 12px var(--pad); }
+  /* A setting's box stays at its right, however much it says. */
+  & .reminder-policy .rp-privacy { align-items: flex-start; flex-wrap: nowrap; justify-content: space-between; gap: 16px; margin: 0 0 8px; padding: 12px var(--pad); border: 0; }
+  & .rp-privacy span { flex: 1; min-width: 0; }
+  & .rp-privacy span small { font-size: 13px; line-height: 20px; opacity: 1; }
+  & .rp-privacy input { flex: none; margin-top: 4px; }
+  & .planner-list li, & .wf-item, & .checklist-line, & .rp-row, & .rp-task { min-width: 0; border: 0; border-radius: 0; background: none; }
+  & .outlook-row, & .outlook-file, & .protection-item { min-width: 0; margin: 0 0 8px; padding: 12px var(--pad); }
+  & .rp-task { padding: 8px 0; }
+  & .rp-task time { color: var(--f-2); }
+  & .wf-row, & .protection-heading, & .outlook-actions { flex-wrap: wrap; }
+  & .wf-row > div, & .planner-list li > div, & .protection-item > div, & .outlook-row > div, & .checklist-line > div, & .wf-row > strong, & .planner-list li > strong { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+  & .workflow .wf-row select { flex-basis: 120px; }
+  & .workflow pre { padding: 10px 12px; border-radius: var(--r-sm); background: var(--f-fill); color: var(--f-2); overflow-wrap: anywhere; white-space: pre-wrap; }
+  & .workflow .wf-feedback { border-radius: var(--r-sm); background: var(--f-main); color: var(--f-on); }
+  & .planner > section { margin: 0; }
+  & .workflow section { margin: 8px 0 0; }
+  & .smart-capture .capture-list { padding: 0; }
+  & .smart-capture kbd { font-family: var(--win-font); }
+  & .protection-list li { padding: 0; border: 0; }
+  & .focus-face.graphite, & .calendar-grid.tile, & .updates-overview { --text: var(--f-1); --muted: var(--f-3); color: var(--f-1); }
+  & .updates-overview { margin: 0 0 8px; padding: 14px var(--pad); }
+  & .updates > button, & .updates > code { display: block; margin-bottom: 14px; }
+  & .updates-overview h2 { font: 600 22px/30px var(--win-display); overflow-wrap: anywhere; }
+
+  & .inbox-page.page-scroll { gap: 8px; padding: 0 var(--page) 18px; }
+  & .inbox-page .inbox-hint { padding: 0 0 2px; font-size: 12px; line-height: 18px; color: var(--f-2); }
+  & .inbox-page .inbox-search { position: relative; flex-wrap: nowrap; }
+  & .inbox-page .inbox-search > svg { position: absolute; left: 17px; color: var(--f-3); pointer-events: none; }
+  & .inbox-page .inbox-search input[type="search"] { height: 40px; padding: 0 44px; border-radius: 20px; background: var(--f-glass); box-shadow: inset 0 0 0 1px var(--f-edge); font-size: 14px; }
+  & .inbox-page .inbox-search input[type="search"]:focus { outline: none; box-shadow: inset 0 0 0 1.5px var(--f-main); }
+  & .inbox-page .inbox-search button { position: absolute; right: 5px; width: 30px; min-height: 30px; padding: 0; display: grid; place-items: center; background: none; color: var(--f-2); }
+  & .inbox-page .inbox-filters { gap: 6px; }
+  & .inbox-page .inbox-filters button { min-height: 32px; padding: 0 13px; background: var(--f-fill); color: var(--f-2); font-size: 13px; }
+  & .inbox-page .inbox-filters button span { color: inherit; font-size: 12px; }
+  & .inbox-page .inbox-filters button[aria-pressed="true"], & .inbox-page .inbox-filters button[aria-pressed="true"]:hover:enabled { background: var(--f-1); color: var(--f-raised); }
+  & .inbox-page .inbox-selection { min-height: 28px; padding: 0 0 0 2px; font-size: 12px; }
+  & .inbox-page .inbox-selection button { min-height: 28px; padding: 0 12px; font-size: 12px; }
+  & .inbox-page .inbox-selection span { margin-left: auto; padding-right: 2px; }
+  & .inbox-actions, & .protection-confirm { padding: 12px var(--pad); border: 0; border-radius: var(--r-lg); background: var(--f-raised); box-shadow: var(--f-pop); }
+  & .inbox-list { display: grid; gap: 8px; }
+  & .inbox-page .inbox-list li { display: grid; grid-template-columns: var(--mark) minmax(0, 1fr); align-items: start; gap: 0 var(--gap); margin: 0; padding: 12px var(--pad); }
+  & .inbox-page .inbox-list li.inbox-chosen { box-shadow: inset 0 0 0 1.5px var(--f-main); }
+  & .inbox-page .inbox-list li > label { width: var(--mark); height: 20px; margin: 0; padding: 0; display: grid; place-items: center; }
+  & .inbox-page .inbox-list li input { width: 17px; height: 17px; margin: 0; }
+  & .inbox-page .inbox-list li > button { min-height: 0; padding: 0; gap: 0; background: none; border-radius: 6px; }
+  & .inbox-page .inbox-list li > button:hover:enabled { background: none; }
+  & .inbox-page .inbox-list strong { font-size: 14px; line-height: 20px; font-weight: 400; color: var(--f-1); }
+  & .inbox-page .inbox-list li > button > span { font-size: 12px; line-height: 18px; }
+  & .inbox-answers { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 10px; }
+  & .inbox-page .inbox-answers button { display: flex; align-items: center; justify-content: center; gap: 5px; min-height: 32px; padding: 0 6px; border-radius: 16px; font-size: 13px; }
+  & .inbox-page .inbox-answers button.inbox-main { background: var(--f-main); color: var(--f-on); font-weight: 600; }
+  & .inbox-page .inbox-answers button.inbox-main:hover:enabled { background: var(--f-main-2); color: var(--f-on); }
+  & .inbox-page .inbox-timing { color: var(--f-main); }
+  & .capture-list { gap: 8px; }
+  & .capture-list > * { padding: 12px var(--pad); }
+  & .capture-fields { gap: 10px; }
+  & .smart-capture .capture-heading input:not([type="checkbox"]) { font-weight: 600; font-size: 15px; }
+  & .capture-summary svg { color: var(--f-3); }
+
+  /* ---- focus ---- */
+  & .focus-pane .focus-face { margin: 0 0 8px; padding: 16px var(--pad); }
+  & .focus-pane .focus-setup { padding: 12px var(--pad); }
+  & .focus-pane .focus-dial { font: 600 clamp(40px, 20cqi, 64px)/1.15 var(--win-display); letter-spacing: -.02em; white-space: nowrap; }
+  & .focus-dial.focus-hours { font-size: clamp(30px, 15cqi, 48px); }
+  & .focus-dial > svg { stroke: var(--f-fill-2); flex-shrink: 0; }
+  & .focus-dial circle + circle { stroke: var(--f-main); }
+  & .focus-state .dot { background: var(--f-off); box-shadow: none; }
+  & .focus-state .dot.active { background: var(--f-main); }
+  & .focus-title { color: var(--f-1); font-size: 15px; }
+  & .focus-stats { color: var(--f-3); }
+  & .focus-stats strong { color: var(--f-1); font-size: 22px; }
+  & .focus-presets { padding: 0; gap: 4px; background: none; }
+  & .focus-presets button { min-height: 36px; border-radius: 18px; background: var(--f-fill); color: var(--f-1); font-size: 14px; }
+  & .focus-presets button:hover:enabled { background: var(--f-fill-2); box-shadow: none; }
+  & .focus-setup input[aria-invalid="true"] { box-shadow: 0 0 0 1.5px var(--f-red); }
+  & .outlook-switch { background: none; gap: 4px; }
+
+  /* ---- calendar and what was finished ---- */
+  & .calendar-page { padding: 0; }
+  & .calendar-page .calendar-grid { margin: 0 var(--page) 8px; padding: 10px 8px; }
+  & .calendar-grid .weekday-labels { color: var(--f-3); font-size: 12px; }
+  & .calendar-nav { padding: 0 6px; }
+  & .calendar-nav .segment { padding: 3px; border-radius: 16px; background: var(--f-fill); }
+  & .calendar-nav .segment-thumb { border-radius: 13px; background: var(--f-1); box-shadow: none; }
+  & .calendar-nav .segment button { min-height: 26px; padding: 0 12px; font-size: 13px; color: var(--f-2); background: none; }
+  & .calendar-nav .segment button.selected { color: var(--f-raised); font-weight: 600; background: none; }
+  & .calendar-nav .icon-button { color: var(--f-3); }
+  & .calendar-nav .icon-button:hover { background: var(--f-fill); color: var(--f-1); }
+  & .calendar-nav .month-label { font-family: var(--win-font); font-size: 14px; font-weight: 600; }
+  & .month-days button { font-family: var(--win-font); font-size: 13px; }
+  & .month-days button:not(.selected):hover > span { background: var(--f-fill); }
+  & .month-days button.is-today:not(.selected) .calendar-date > span { color: var(--f-main); font-weight: 700; }
+  & .month-days .is-past:not(.selected):not(.has-overdue) .calendar-date > span { color: var(--f-3); }
+  & .calendar-grid .month-days button { position: relative; gap: 3px; border-radius: 14px; }
+  & .calendar-grid .month-days button > .calendar-date { width: 26px; height: 26px; }
+  /* A holiday or a make-up workday, in the corner of the date. */
+  & .day-kind { position: absolute; top: 1px; left: calc(50% + 9px); font-size: 11px; line-height: 12px; font-style: normal; font-weight: 600; color: var(--f-ok); }
+  & .day-kind.is-work { color: var(--f-3); }
+  /* One line under the date, as long as the day is full. */
+  & .day-load { display: flex; justify-content: center; gap: 3px; height: 4px; }
+  & .day-load i { flex: none; width: 5px; height: 4px; border-radius: 2px; background: var(--f-main); opacity: 0.85; transition: width 0.24s cubic-bezier(0.2, 0.8, 0.2, 1); }
+  & .day-load i[data-fill="2"] { width: 10px; }
+  & .day-load i[data-fill="3"] { width: 15px; }
+  & .day-load i[data-fill="4"] { width: 20px; }
+  & .day-load i[data-fill="5"] { width: 26px; opacity: 1; }
+  & .day-load i.is-due { width: 4px; background: var(--f-red); }
+  & .day-load i.is-done { width: 4px; background: var(--f-3); opacity: 0.5; }
+  & .other-month .day-load, & .other-month .day-kind { opacity: 0.45; }
+  /* Carrying a task: days that have passed step back, the one under it steps forward. */
+  & .is-carrying .month-days button { transition: opacity 0.16s, background-color 0.12s; }
+  & .is-carrying .month-days .is-past { opacity: 0.35; }
+  & .is-carrying .calendar-nav [data-turn] { background: var(--f-fill); color: var(--f-1); }
+  & .day-drag { padding: 9px 16px; border-radius: 16px; background: var(--f-raised); color: var(--f-1); box-shadow: var(--f-pop); }
+  & .day-drag span { font-size: 14px; }
+  & .day-drag b { font-size: 12px; color: var(--f-3); opacity: 1; }
+  & .day-drag b.is-ready { color: var(--f-main); font-weight: 600; }
+  & .day-agenda .ghost-row { display: flex; align-items: center; gap: var(--gap); min-height: 40px; margin: 0; padding: 0 var(--pad); font-size: 14px; color: var(--f-3); }
+  & .day-agenda .ghost-row > svg { flex: none; width: var(--mark); }
+  & .day-agenda .ghost-row > span { margin-left: auto; font-size: 12px; }
+  & .day-task { cursor: grab; transition: opacity 0.14s; }
+  & .day-task.is-carried { opacity: 0.35; }
+  & .month-days .has-overdue .calendar-date > span { color: var(--f-red); font-weight: 600; }
+  & .month-days button.selected > .calendar-date { color: var(--f-on); background: transparent; }
+  & .month-days .has-overdue.selected .calendar-date > span { color: var(--f-on); }
+  & .calendar-selection, & .date-picker .month-days button.selected > span { background: var(--f-main); color: var(--f-on); }
+  & .calendar-today-dot, & .day-dots i { background: var(--f-3); }
+  & .day-dots i.deadline { background: var(--f-red); }
+  & .day-agenda.drop-target, & .month-days button.drop-target { background: color-mix(in srgb, var(--f-main) 16%, transparent); outline: 1.5px solid var(--f-main); outline-offset: -1.5px; }
+  & .calendar-agenda, & .completed-list { padding: 0 var(--page) 14px; border: 0; scrollbar-width: none; }
+  & .day-agenda, & .completed-list section { margin: 0 0 8px; padding: 10px 0 4px; }
+  & .day-agenda .task-row, & .completed-list .task-row { margin: 0; border-radius: 0; background: none; box-shadow: none; }
+  & .day-agenda .task-row:hover, & .completed-list .task-row:hover { background: var(--f-fill); }
+  & .calendar-page .calendar-history { border: 0; }
+  & .day-agenda h3, & .completed-list h3 { margin: 0; padding: 0 var(--pad) 4px; font-size: 13px; line-height: 20px; font-weight: 600; color: var(--f-1); }
+  & .day-agenda h3.is-today, & .day-agenda.selected h3 > button { color: var(--f-main); font-weight: 600; }
+  & .day-agenda > p, & .day-agenda .muted { margin: 0; padding: 0 var(--pad) 8px; font-size: 13px; color: var(--f-3); }
+  & .completed-search { margin: 0; padding: 0 var(--page) 8px; }
+  & .completed-search .search-field { margin: 0; }
+  & .completed-search > .muted { display: block; padding: 6px var(--pad) 0; font-size: 13px; color: var(--f-3); }
+  & .completed-list .overdue, & .calendar-page .overdue { color: var(--f-red); font-weight: 600; }
+  & .completed-list .task-row.is-completed .task-title { color: var(--f-2); }
+
+  /* ---- habits ---- */
+  & .periodic-row { margin: 0 0 8px; padding: 12px var(--pad); }
+  & .periodic-row.selected { outline: none; }
+  & .periodic-row .periodic-title { min-width: 0; overflow-wrap: anywhere; text-align: left; font-size: 15px; color: var(--f-1); }
+  & .periodic-row.selected .periodic-title { font-weight: 600; }
+  & .periodic-row .accent, & .periodic-preview, & .popover-done { color: var(--f-1); font-weight: 600; }
+
+  & .composer-page .page-scroll { gap: 8px; }
+  & .composer-page .page-scroll > .surface-card { padding: 12px var(--pad); }
+  & .composer-page .template-pills { gap: 6px; margin: 0; }
+  & .composer-page .template-pills .pill { min-height: 32px; padding: 0 13px; font-size: 13px; color: var(--f-2); }
+  & .composer-page .template-pills .pill:hover:enabled { color: var(--f-1); }
+
+  /* ---- writing a task ---- */
+  & .composer-page .composer-canvas { margin-top: 4px; padding: 14px; }
+  & .composer-canvas.dragged { outline-color: var(--f-1); }
+  & .composer-page .title-input { font: 600 20px/28px var(--win-display); color: var(--f-1); overflow-wrap: anywhere; }
+  & .composer-page .title-input::placeholder { color: var(--f-3); opacity: 1; }
+  & .composer-canvas textarea:not(.title-input) { font-size: 14px; line-height: 22px; color: var(--f-2); }
+  & .composer-canvas textarea::placeholder { color: var(--f-3); opacity: 1; }
+  & .composer-page .composer-divider { background: transparent; height: 6px; }
+  & .attribute-chips { gap: 6px; }
+  & .attribute-chips > button, & .attribute-chips > .attribute-chip { min-height: 32px; border: 0; border-radius: 16px; background: var(--f-glass); box-shadow: inset 0 0 0 1px var(--f-edge); color: var(--f-1); font-size: 13px; }
+  & .attribute-chips > button svg, & .attribute-chip > button:first-child > svg { color: var(--f-3); }
+  & .attribute-chips > button:hover:enabled { background: var(--f-fill-2); color: var(--f-1); }
+  & .attribute-chips > .attribute-chip.active, & .attribute-chips > button.active { background: color-mix(in srgb, var(--f-main) 18%, transparent); box-shadow: none; color: var(--f-1); font-weight: 600; }
+  & .attribute-chip.active > button:first-child > svg { color: var(--f-main); }
+  & .attribute-clear { width: 16px; height: 16px; background: none; color: var(--f-3); }
+  & .attribute-clear:hover { background: var(--f-1); color: var(--f-raised); }
+  & .composer-page .form-footer, & .smart-capture .form-footer { gap: 10px; padding: 12px 0 0; border: 0; }
+  & .composer-page .save-hint { min-width: 0; white-space: normal; overflow-wrap: anywhere; font-size: 13px; color: var(--f-3); }
+  & .mode-card { min-width: 0; padding: 12px 14px; border: 0; border-radius: var(--r-sm); background: none; box-shadow: inset 0 0 0 1px var(--f-fill-2); overflow-wrap: anywhere; }
+  & .composer-page .mode-card.selected { background: color-mix(in srgb, var(--f-main) 12%, transparent); box-shadow: inset 0 0 0 1.5px var(--f-main); color: var(--f-1); }
+  & .composer-page .mode-card.selected strong { color: var(--f-1); }
+  & .interval-presets { gap: 6px; }
+  & .interval-presets .pill:not(.selected) { background: var(--f-fill); color: var(--f-1); font-weight: 400; }
+  & .weekday-picker { gap: 4px; }
+  & .weekday-picker button { flex: 1 1 0; min-width: 0; max-width: 36px; height: 34px; border-radius: 17px; background: var(--f-fill); color: var(--f-2); }
+  & .weekday-picker button.selected { background: var(--f-main); color: var(--f-on); font-weight: 600; }
+  & .composer-popover { width: min(320px, 100vw - 28px); max-width: none; }
+  & .composer-popover > .segment.repeat-kinds { margin-top: 0; }
+  & .popover-done { min-height: 34px; padding: 0 18px; border-radius: 17px; background: var(--f-main); color: var(--f-on); }
+  & .composer-popover .segment.repeat-kinds { padding: 0; border-radius: 0; background: none; }
+  & .composer-popover .segment.repeat-kinds button { min-height: 34px; border-radius: 17px; background: var(--f-fill); color: var(--f-2); }
+  & .composer-popover .segment.repeat-kinds button.selected { background: var(--f-1); color: var(--f-raised); font-weight: 600; }
+  & .repeat-month-days button { height: 34px; border-radius: 17px; font-size: 13px; color: var(--f-1); }
+  & .repeat-month-days button:hover { background: var(--f-fill); }
+  & .repeat-month-days button.last-day { background: var(--f-fill); color: var(--f-2); }
+  & .repeat-month-days button.selected, & .every-days button.selected { background: var(--f-main); color: var(--f-on); font-weight: 600; }
+  & .every-days label { font-size: 14px; color: var(--f-1); }
+  & .every-days input { height: 36px; border: 0; border-radius: var(--r-xs); background: var(--f-fill); color: var(--f-1); font-size: 15px; }
+  & .every-days button { min-width: 34px; height: 34px; border-radius: 17px; background: var(--f-fill); color: var(--f-2); font-size: 13px; }
+  & .repeat-preview { font-size: 13px; line-height: 20px; color: var(--f-1); }
+  & .repeat-preview span { color: var(--f-3); }
+  & .field-row input:not([type="checkbox"]), & .field-row select, & .time-field input:not([type="checkbox"]), & .time-field select { min-width: 0; min-height: 36px; border: 0; border-radius: var(--r-xs); background: var(--f-fill); color: var(--f-1); }
+  & .composer-popover .segment { padding: 3px; border-radius: 18px; background: var(--f-fill); }
+  & .composer-popover .segment button { flex: 1; min-height: 30px; padding-inline: 3px; border-radius: 15px; }
+  & .composer-page .attachment-drawer, & .schedule-presets, & .time-field + .time-field { border-color: var(--f-fill-2); }
+  & .attachment-tile > button:first-child, & .pending-preview, & .attachment-gallery > button { border: 0; border-radius: var(--r-xs); background: var(--f-fill); }
+
+  /* ---- settings ---- */
+  & .settings-theme { --s-surface: var(--f-raised); --s-fill: var(--f-fill); --s-line: var(--f-fill-2); --s-ink: var(--f-1); --s-muted: var(--f-3); --s-accent: var(--f-main); --s-accent-soft: var(--f-fill); font-family: var(--win-font); }
+  & .settings-page { min-width: 0; border-radius: 0; background: none; }
+  & .settings-page .settings-tabs { display: flex; gap: 2px; margin: 0 var(--page); padding: 3px; border: 0; border-radius: 19px; background: var(--f-fill); }
+  & .settings-tabs .settings-tab { flex: 1; display: flex; flex-direction: row; align-items: center; justify-content: center; gap: 5px; min-width: 0; height: 32px; padding: 0 6px; border-radius: 16px; font-size: 13px; line-height: 20px; font-weight: 400; color: var(--f-2) !important; background: none; }
+  & .settings-tabs .settings-tab svg { width: 15px; height: 15px; }
+  & .settings-tabs .settings-tab:hover { background: none; color: var(--f-1) !important; }
+  & .settings-tabs .settings-tab[data-state="active"], & .settings-tabs .settings-tab[data-state="active"]:hover { background: var(--f-1); color: var(--f-raised) !important; font-weight: 600; }
+  & .settings-tabs .settings-tab[data-state="active"]::after { content: none; }
+  & .settings-tabs + div { padding: 14px var(--page); scrollbar-width: none; }
+  & .settings-tab-content h2 { font: 600 17px/26px var(--win-display); }
+  & .settings-tab-content { padding: 14px; }
+  & .settings-tab-content section { padding: 0; background: none; box-shadow: none; }
+  & .settings-tab-content h3 { font-size: 14px; line-height: 22px; }
+  & .settings-theme label, & .settings-theme summary, & .settings-select, & .settings-select-item, & .settings-button { font-size: 14px; line-height: 22px; font-weight: 400; }
+  & .settings-theme p, & .settings-theme output, & .settings-theme dl { font-size: 13px; line-height: 20px; }
+  & .settings-page footer { margin: 0; padding: 10px var(--page) 14px; border: 0; font-size: 12px; flex-wrap: wrap; overflow-wrap: anywhere; }
+  & .settings-tab-content section ul { gap: 0; }
+  & .settings-tab-content section ul li { padding: 10px 0; border: 0; border-radius: 0; background: none; }
+  & .settings-tab-content code { border: 0; border-radius: var(--r-sm); background: var(--f-fill); }
+  & .settings-tab-content [role="radiogroup"] { padding: 3px; border-radius: 18px; background: var(--f-fill); }
+  & .settings-select, & .settings-button { min-width: 0; max-width: 100%; min-height: 38px; padding: 7px 12px; border: 0; border-radius: var(--r-xs); background: var(--f-fill); box-shadow: none; white-space: normal; overflow-wrap: anywhere; }
+  & .settings-select:hover:enabled, & .settings-button:hover:enabled, & .settings-select-item[data-highlighted] { background: var(--f-fill-2); }
+  & .settings-button.is-primary { background: var(--f-main); color: var(--f-on); font-weight: 600; }
+  & .settings-button.is-primary:hover:enabled { background: var(--f-main-2); }
+  & .settings-button.is-recording { background: var(--f-fill); color: var(--f-1); box-shadow: inset 0 0 0 1.5px var(--f-1); }
+  & .settings-select-item { min-height: 36px; border-radius: var(--r-xs); }
+  & .settings-select-item[data-state="checked"] { color: var(--f-1); font-weight: 600; }
+  & .settings-segment { min-height: 32px; border-radius: 16px; font-size: 14px; color: var(--f-3) !important; }
+  & .settings-segment[data-state="checked"] { background: var(--f-1); color: var(--f-raised) !important; font-weight: 600; box-shadow: none; }
+  & .settings-switch { width: 40px; height: 22px; padding: 3px; border: 0; border-radius: 11px; background: var(--f-off); }
+  & .settings-switch[data-state="checked"] { background: var(--f-main); }
+  & .settings-switch-thumb { width: 16px; height: 16px; background: #fff; box-shadow: 0 1px 2px #0c132640; }
+  & .settings-switch-thumb[data-state="checked"] { background: var(--f-on); transform: translateX(18px); }
+  & .settings-fields > .tw\:border-t { display: none; }
+  & .settings-theme .tw\:font-mono { font-family: var(--win-font); font-variant-numeric: tabular-nums; }
+  & .settings-slider-thumb { width: 16px; height: 16px; border: 0; background: var(--f-1); box-shadow: 0 0 0 4px var(--f-raised); }
+  & .settings-feedback { border: 0; border-radius: var(--r-sm); padding: 10px 12px; background: var(--f-fill); }
+  & .settings-page .edge-preview-button { min-height: 36px; margin: 10px 0 0; padding: 0 14px; border-radius: 18px; background: var(--f-fill); color: var(--f-1); font-size: 14px; display: inline-flex; align-items: center; gap: 8px; }
+  & .settings-page .edge-preview-button:hover:enabled { background: var(--f-fill-2); }
+  & .settings-display-preview { border: 0; border-radius: var(--r-sm); background: var(--f-fill); }
+  & .settings-preview-tray { width: 7px; height: 7px; border-radius: 3px; background: var(--f-main); }
+  & .settings-display-preview .settings-preview-notch { width: 38px; height: 19px; gap: 5px; border: 0; border-radius: 10px; background: #08090a; box-shadow: none; }
+  & .settings-preview-notch.preview-top, & .settings-preview-notch.preview-bottom { left: calc(5px + (100% - 48px) * var(--dock-offset, .5)); }
+  & .settings-preview-notch.preview-top { top: 6px; }
+  & .settings-preview-notch.preview-bottom { bottom: 29px; }
+  & .settings-display-preview .settings-preview-notch.preview-left, & .settings-display-preview .settings-preview-notch.preview-right { top: calc(5px + (100% - 72px) * var(--dock-offset, .5)); flex-direction: column; width: 19px; height: 38px; }
+  & .settings-preview-notch.preview-left { left: 6px; }
+  & .settings-preview-notch.preview-right { right: 6px; }
+  & .settings-preview-lens { width: 10px; height: 10px; flex: none; border-radius: 50%; border: 2.5px solid #3b7bff; border-left-color: #ffffff38; background: none; }
+  & .settings-preview-count { width: auto; font: 600 11px/1 var(--win-font); color: #fff; }
+
+  /* ---- the cards that come up: yesterday's leftovers, the keys, a cleared day ---- */
+  & .triage-backdrop { background: #0c132673; }
+  & .triage { gap: 14px; padding: 18px; }
+  & .triage-head strong, & .key-card header strong { font-size: 15px; font-weight: 600; color: var(--f-1); }
+  & .triage-head .icon-button, & .key-card header .icon-button { width: 30px; height: 30px; margin: -4px -6px -4px 0; border-radius: 15px; color: var(--f-3); }
+  & .triage-progress { font-size: 13px; color: var(--f-3); }
+  & .triage-bar { height: 2px; background: var(--f-fill-2); }
+  & .triage-bar i { background: var(--f-main); }
+  & .triage-stage { min-height: 132px; }
+  & .triage-card { gap: 6px; padding: 16px; border-radius: var(--r-md); background: var(--f-fill); }
+  & .triage-card h3 { font: 600 20px/28px var(--win-display); color: var(--f-1); }
+  & .triage-when, & .triage-project, & .triage-done p { font-size: 13px; line-height: 20px; color: var(--f-3); }
+  & .triage-tag { padding: 0 9px; border-radius: 11px; font-size: 12px; line-height: 22px; color: var(--f-red); background: var(--f-red-soft); }
+  & .triage-done .orange-disc { background: var(--f-ok); color: var(--f-raised); }
+  & .triage-choice { justify-content: center; min-height: 40px; padding: 0 12px; border-radius: 20px; font-size: 14px; font-weight: 400; color: var(--f-1); background: var(--f-fill); }
+  & .triage-choice:hover:not(:disabled) { background: var(--f-fill-2); }
+  & .triage-choice.is-today { font-weight: 600; background: var(--f-main); color: var(--f-on); }
+  & .triage-choice.is-today:hover:not(:disabled) { background: var(--f-main-2); }
+  & .triage-choice.is-drop { color: var(--f-3); }
+  & .triage-choice kbd, & .triage-skip kbd { min-width: 0; padding: 0; background: none; font-size: 12px; font-weight: 400; opacity: .6; }
+  & .triage-skip { min-height: 30px; font-size: 13px; color: var(--f-3); }
+  & .triage-hint { top: -14px; padding: 3px 12px; border-radius: 14px; font-size: 13px; font-weight: 600; box-shadow: none; }
+  & .triage-hint.is-right { background: var(--f-main); color: var(--f-on); }
+  & .triage-hint.is-left { background: var(--f-fill-2); color: var(--f-1); }
+  & .overdue-cleanup { padding: 0; background: none; font-size: 13px; font-weight: 600; color: var(--f-1); }
+  & .key-card { gap: 14px; padding: 18px; }
+  & .key-card header > svg { color: var(--f-main); }
+  & .key-card dl { gap: 8px; }
+  & .key-card dd { font-size: 14px; color: var(--f-1); }
+  & .key-card dt { gap: 10px; }
+  & .key-card kbd { min-width: 22px; padding: 0 7px; border: 0; border-radius: 7px; background: var(--f-fill); box-shadow: none; font: 400 12px/22px var(--win-font); color: var(--f-2); }
+  & .key-card p { font-size: 13px; color: var(--f-3); }
+  & .day-clear { width: max-content; max-width: calc(100vw - 40px); min-width: 200px; gap: 4px; padding: 26px 34px 24px; border: 0; border-radius: 24px; background: linear-gradient(115deg, #2350dc, #0a8593); color: #fff; box-shadow: 0 18px 50px #0c132666; }
+  & .day-clear svg { width: 52px; height: 52px; margin-bottom: 6px; padding: 10px; border-radius: 50%; background: #ffffff2e; }
+  & .day-clear .tick-stroke { stroke: #fff; stroke-width: 2.6; animation: pen-draw 420ms var(--stroke) 180ms both; }
+  & .day-clear strong { font: 600 17px/26px var(--win-display); }
+  & .day-clear span { font-size: 13px; line-height: 20px; color: #ffffffe0; }
+
+  /* ---- what the AI put down, and the first run ---- */
+  & .agent-review, & .welcome { margin: 0 0 8px; padding: 14px; gap: 8px; }
+  & .agent-review-icon { color: var(--f-main); background: none; }
+  & .agent-review-title strong, & .welcome header strong, & .welcome li strong { font-size: 14px; line-height: 22px; font-weight: 600; color: var(--f-1); }
+  & .agent-review-title span, & .welcome li p { font-size: 13px; line-height: 20px; color: var(--f-3); }
+  & .agent-review-all, & .agent-review-actions button { min-height: 30px; padding: 0 12px; border-radius: 15px; background: var(--f-fill); font-size: 13px; font-weight: 400; color: var(--f-2); }
+  & .agent-review-all, & .agent-review-actions .is-keep { color: var(--f-1); font-weight: 600; }
+  & .agent-review-all:hover:enabled, & .agent-review-actions button:hover:enabled { background: var(--f-fill-2); }
+  & .agent-review li { padding: 8px 0 0; }
+  & .agent-review-task-title { font-size: 14px; }
+  & .activity-review { padding: 12px var(--pad); }
+  & .activity-review strong { font-size: 14px; }
+  & .activity-review small { font-size: 13px; line-height: 20px; color: var(--f-3); }
+  & .activity-review input { accent-color: var(--f-main); }
+  & .welcome ol { gap: 14px; }
+  & .welcome li { position: relative; }
+  & .welcome-skip { min-height: 28px; font-size: 13px; color: var(--f-3); }
+  & .welcome li { padding-left: 34px; }
+  & .welcome-dot { position: absolute; left: 0; top: 0; width: 22px; height: 22px; display: grid; place-items: center; border-radius: 50%; background: var(--f-fill); font-size: 12px; font-weight: 600; color: var(--f-2); }
+  & .welcome li.is-now .welcome-dot { background: var(--f-main); color: var(--f-on); }
+  & .welcome li.is-done .welcome-dot { background: var(--f-ok); color: var(--f-raised); }
+  & .welcome li.is-later strong { color: var(--f-3); }
+  & .welcome-action { min-height: 34px; margin-top: 6px; padding: 0 16px; border-radius: 17px; background: var(--f-main); color: var(--f-on); font-size: 14px; font-weight: 600; }
+  & .detail-link { min-height: 28px; padding: 0 12px; border-radius: 14px; background: var(--f-fill); color: var(--f-1); font-size: 13px; font-weight: 400; }
+
+  @media (prefers-color-scheme: dark) {
+    & .triage-backdrop { background: #04081499; }
+    & .settings-switch-thumb { background: #c3cee6; }
+  }
+  @media (max-width: 340px) {
+    & .smart-capture .capture-fields, & .composer-page .mode-cards { grid-template-columns: minmax(0, 1fr); }
+    & .planner-settings label { flex-wrap: wrap; }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    & .settings-switch, & .settings-button, & .settings-segment, & .mode-card, & .focus-presets button { transition: background-color var(--quick) var(--stroke), color var(--quick) var(--stroke); }
+    & .settings-switch-thumb { transition: transform var(--pen) var(--stroke), background-color var(--quick) linear; }
+  }
+}
+
+/* The capture bar is the edge bar's black capsule: a blue ring waits, saving closes it into a tick. */
+body[data-platform="windows"][data-surface="capture"] {
+  font-family: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+  --text: #fff;
+  --muted: #a3b2d0;
+  --danger: #ff9aa4;
+  --orange: #6ea2ff;
+  & .capture-bar { gap: 6px; padding: 11px 14px; border: 0; border-radius: 22px; background: #0b0e14; color: #fff; box-shadow: 0 0 0 1px #ffffff24, 0 10px 28px #00000052; }
+  & .capture-row { gap: 12px; }
+  & .capture-mark, & .capture-bar.is-saved .capture-mark { width: 26px; height: 26px; display: grid; place-items: center; border-radius: 50%; background: none; box-shadow: inset 0 0 0 3px #3b7bff; color: #fff; }
+  & .capture-bar.is-saved .capture-mark { background: #1fae86; box-shadow: inset 0 0 0 3px #1fae86; }
+  & .capture-bar.is-error .capture-mark { box-shadow: inset 0 0 0 3px #ff5b66; }
+  & .capture-mark .tick { width: 18px; height: 18px; fill: none; }
+  & .capture-mark .tick-stroke { stroke: currentColor; stroke-width: 2.8; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 1 2; stroke-dashoffset: 1.02; opacity: 0; transition: stroke-dashoffset 280ms cubic-bezier(.2, .8, .2, 1) 80ms, opacity 1ms linear 80ms; }
+  & .capture-bar.is-saved .tick-stroke { stroke-dashoffset: 0; opacity: 1; }
+  & .capture-row input { font-size: 17px; color: #fff; caret-color: #6ea2ff; }
+  & .capture-row input::placeholder { color: #8d99b3; }
+  & .capture-row kbd { padding: 0 8px; border-radius: 7px; background: #ffffff1f; font-size: 12px; line-height: 22px; color: #c3cee6; }
+  & .capture-chips, & .capture-clip, & .capture-error { padding-left: 38px; }
+  & .quick-chip { padding: 3px 10px; background: #ffffff1c; color: #fff; font-size: 13px; font-weight: 400; }
+  & .quick-chip.is-when { background: #3b7bff52; color: #cfe0ff; }
+  & .capture-clip { font-size: 13px; }
+  & .capture-clip kbd { font-weight: 600; color: #fff; }
+  & .capture-error { font-size: 13px; }
+  @media (prefers-reduced-motion: no-preference) { & .capture-mark { transition: background-color 160ms cubic-bezier(.2, .8, .2, 1); } }
+  @media (prefers-reduced-motion: reduce) { & .capture-mark .tick-stroke { transition: none; } }
+}
